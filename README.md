@@ -131,6 +131,8 @@ Do not fetch the artifact for ordinary SLink list operations. Load it only when 
 ### Reconstruct a SLink
 
 ```typescript
+import { MajikSLink } from "@majikah/majik-slink";
+
 // compactRecord comes from Supabase.
 // artifact can be a Blob, File, Uint8Array, or ArrayBuffer.
 const slink = await MajikSLink.fromBundle(
@@ -138,7 +140,7 @@ const slink = await MajikSLink.fromBundle(
   artifact,
 );
 
-console.log(slink.signature instanceof MajikSignature);
+console.log(slink.signature.signerId);
 console.log(slink.verify().valid);
 ```
 
