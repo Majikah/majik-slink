@@ -33,7 +33,7 @@ export type SLinkVerificationStatus =
   | "sig_invalid"; // challenge found but signature did not verify
 
 export interface MajikSLinkJSON {
-  version: 1;
+  version: 2;
   id: string;
   user_id: string;
   muid: string;
@@ -122,7 +122,7 @@ export interface SLinkCodePreview {
 }
 
 export interface MajikSLinkConstructorOptions {
-  version: 1;
+  version: 2;
   id: string;
   user_id: string;
   muid: string;

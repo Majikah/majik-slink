@@ -92,7 +92,7 @@ import {
  *   e.g. "majik-slink:a1b2c3d4e5f6..."
  */
 export class MajikSLink {
-  private readonly _version: 1;
+  private readonly _version: 2;
   private readonly _id: string;
   private readonly _user_id: string;
   private readonly _muid: string;
@@ -150,7 +150,7 @@ export class MajikSLink {
   }
   // ── Getters ──────────────────────────────────────────────────────────────
 
-  get version(): 1 {
+  get version(): 2 {
     return this._version;
   }
   get id(): string {
@@ -574,6 +574,12 @@ export class MajikSLink {
       assertNonEmptyString(json?.claim_type, "claim_type");
       assertNonEmptyString(json?.status, "status");
       assertNonEmptyString(json?.timestamp, "timestamp");
+
+      if (json?.version !== SLINK_VERSION) {
+        throw new MajikSLinkSerializationError(
+          `Unsupported MajikSLink record version: ${String(json?.version)}.`,
+        );
+      }
 
       if (
         json?.claim_type !== "ownership" &&

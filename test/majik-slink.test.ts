@@ -47,7 +47,7 @@ describe("MajikSLink Class Unit Tests", () => {
       );
 
       expect(slink).toBeInstanceOf(MajikSLink);
-      expect(slink.version).toBe(1);
+      expect(slink.version).toBe(2);
       expect(slink.userId).toBe(dummyUserId);
       expect(slink.muid).toBe(dummyMuid);
 
@@ -343,6 +343,15 @@ describe("MajikSLink Class Unit Tests", () => {
       const badJson = { version: 1, id: "incomplete" };
       expect(() => MajikSLink.fromJSON(badJson)).toThrow(
         MajikSLinkValidationError,
+      );
+    });
+
+    it("should reject unsupported SLink record versions", () => {
+      const json = slink.toJSON();
+      (json as any).version = 1;
+
+      expect(() => MajikSLink.fromJSON(json)).toThrow(
+        MajikSLinkSerializationError,
       );
     });
 

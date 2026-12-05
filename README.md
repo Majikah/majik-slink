@@ -6,7 +6,7 @@
 
 ## Architecture
 
-A `MajikSLink` always holds a complete `MajikSignature` instance. The signature includes the signer's public keys, so a serialized SLink can be verified offline without first resolving those keys from MUID.
+A `MajikSLink` always holds a complete `MajikSignature` instance. The SLink record model is now version 2. Its signed canonical URL remains on the `majik-slink-v1:` format because this storage redesign does not change the content or meaning of the signed bytes. The signature includes the signer's public keys, so a serialized SLink can be verified offline without first resolving those keys from MUID.
 
 For cloud persistence, keep metadata and the cryptographic artifact separate:
 
