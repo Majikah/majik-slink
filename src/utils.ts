@@ -11,7 +11,6 @@ import {
   MAX_SLINK_QUERY_PARAM_KEY_CHARS,
 } from "./core/constants.js";
 import {
-  assertValidHttpUrl,
   buildCanonical,
   defaultVerificationMethod,
   detectSource,
@@ -134,15 +133,6 @@ export function getUrlInfo(input: SLinkUrlInput): UrlInfo {
     );
   }
   return info;
-}
-
-/**
- * Check SLink URL constraints without exposing the internal assertion helper.
- * Throws MajikSLinkValidationError on invalid scheme, credentials, or size.
- */
-export function assertSLinkUrl(input: SLinkUrlInput): asserts input is SLinkUrlInput {
-  const normalized = normalizeSLinkUrlInput(input);
-  assertValidHttpUrl(normalized);
 }
 
 /** Existing low-level URL helpers retained as public subpath exports. */
