@@ -16,6 +16,7 @@ import {
   detectSource,
   normalizeQueryParamsPolicy,
   normalizeSLinkUrlInput,
+  parseSLinkUrl,
   parseUrlInfo,
 } from "./core/utils.js";
 import type { SLinkUrlInput, UrlInfo } from "./core/types.js";
@@ -53,14 +54,13 @@ export function toURL(input: SLinkUrlInput): URL {
  * SDK URL size limit, and resolve to a registered public-suffix domain.
  */
 export function normalizeSLinkUrl(input: SLinkUrlInput): URL {
-  const normalized = normalizeSLinkUrlInput(input);
-  const info = parseUrlInfo(normalized);
-  if (!info) {
+  const parsed = parseSLinkUrl(input);
+  if (!parsed.urlInfo) {
     throw new MajikSLinkValidationError(
       "URL is not eligible for SLink: it must resolve to a registered public-suffix domain.",
     );
   }
-  return new URL(normalized);
+  return new URL(parsed.normalizedUrl);
 }
 
 /**
@@ -118,7 +118,11 @@ export function filterUrlQueryParams(
  * registered public-suffix domain. This is not ownership proof or SSRF safety.
  */
 export function isSLinkEligibleUrl(input: SLinkUrlInput): boolean {
-  return parseUrlInfo(input) !== null;
+  try {
+    return parseSLinkUrl(input).urlInfo !== null;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -126,7 +130,7 @@ export function isSLinkEligibleUrl(input: SLinkUrlInput): boolean {
  * the input cannot be used for SLink.
  */
 export function getUrlInfo(input: SLinkUrlInput): UrlInfo {
-  const info = parseUrlInfo(input);
+  const info = parseSLinkUrl(input).urlInfo;
   if (!info) {
     throw new MajikSLinkValidationError(
       "URL is not eligible for SLink: provide a valid HTTP(S) URL with a registered domain and no embedded credentials.",
