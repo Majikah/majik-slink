@@ -477,7 +477,7 @@ export class MajikSLink {
     const status = options?.status ?? "unverified";
     if (status !== "unverified" && status !== "pending") {
       throw new MajikSLinkValidationError(
-        "create() may only initialize an SLink as unverified or pending. " +
+        "Invalid status: create() may only initialize an SLink as unverified or pending. " +
           "Use the verification state methods after performing the required checks.",
       );
     }
@@ -640,14 +640,16 @@ export class MajikSLink {
   /**
    * Record a successful scrape verification.
    * Should be called by your server route after a positive scrape result.
+   * Pass MUID-authenticated public keys when signer identity must be trusted;
+   * omitting them verifies only against the self-contained embedded keys.
    */
-  markVerified(): this {
+  markVerified(publicKeys?: MajikSignerPublicKeys): this {
     if (this._claim_type === "reference") {
       throw new MajikSLinkValidationError(
         "Reference claims cannot be marked verified because they have no independent verification method.",
       );
     }
-    const verification = this.verify();
+    const verification = this.verify(publicKeys);
     if (!verification.valid) {
       throw new MajikSLinkValidationError(
         "Cannot mark an SLink verified until its signature and canonical hash are valid.",

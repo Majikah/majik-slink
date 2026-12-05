@@ -210,7 +210,7 @@ All limits are enforced before expensive cryptographic reconstruction or binary 
 
 ### Defensive-copy behavior
 
-A MajikSLink instance is frozen. Its status transitions remain available through the explicit markPending(), markVerified(), markFailed(), and markSignatureInvalid() methods. create() only initializes an SLink as unverified or pending; markVerified() requires a valid signature and matching hash/code, and cannot be used for reference claims. Reference claims also cannot enter pending or failed challenge states. Mutable values are not exposed by reference: timestamp and verifiedAt return new Date objects, signature returns an independent MajikSignature instance, and signatureJSON, toJSON(), and toCompact() return detached snapshots.
+A MajikSLink instance is frozen. Its status transitions remain available through the explicit markPending(), markVerified(), markFailed(), and markSignatureInvalid() methods. create() only initializes an SLink as unverified or pending; markVerified() requires a valid signature and matching hash/code (and accepts MUID-authenticated public keys), and cannot be used for reference claims. Reference claims also cannot enter pending or failed challenge states. Mutable values are not exposed by reference: timestamp and verifiedAt return new Date objects, signature returns an independent MajikSignature instance, and signatureJSON, toJSON(), and toCompact() return detached snapshots.
 
 The record version (2), bundle wrapper version (1), MJKSIG container version, and canonical signing protocol version are separate contracts. The canonical payload prefix remains majik-slink-v1:; do not change it as part of a storage-only release.
 

@@ -118,7 +118,7 @@ These checks reduce parser and resource-exhaustion attack surface. They do not g
 ## Defensive-copy and mutability contract
 
 - The public SLink instance is frozen.
-- SLink status changes are performed only through the explicit `markPending()`, `markVerified()`, `markFailed()`, and `markSignatureInvalid()` methods. `create()` can only initialize as `unverified` or `pending`; `markVerified()` refuses reference claims and requires a valid signature plus matching hash/code. Reference claims cannot enter pending or failed challenge states.
+- SLink status changes are performed only through the explicit `markPending()`, `markVerified()`, `markFailed()`, and `markSignatureInvalid()` methods. `create()` can only initialize as `unverified` or `pending`; `markVerified(publicKeys?)` refuses reference claims and requires a valid signature plus matching hash/code. Pass MUID-authenticated public keys when signer identity matters; otherwise it verifies against embedded keys only. Reference claims cannot enter pending or failed challenge states.
 - A verified record must have a non-null `verified_at`; reference claims cannot have verified status.
 - `timestamp` and `verifiedAt` return new Date instances.
 - `signature` returns an independent MajikSignature instance.

@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { MajikKey } from "@majikah/majik-key";
 import {
+  MajikSignature,
   MajikSignatureEnvelope,
   MJKSIG_CBOR_VERSION,
   MJKSIG_HEADER_LEN,
@@ -682,6 +683,24 @@ describe("SLink hostile-input and serialization hardening", () => {
       const compactCopy = slink.toCompact() as any;
       compactCopy.path = "/tampered";
       expect(slink.path).not.toBe("/tampered");
+    });
+
+    it("can require MUID-authenticated public keys for a verified transition", async () => {
+      const matchingKeys = MajikSignature.publicKeysFromMajikKey(key);
+      const mismatchedKeys = MajikSignature.publicKeysFromMajikKey(keyB);
+      const created = await MajikSLink.create(
+        "https://example.com/trusted-transition",
+        key,
+        "slink-security-user",
+        "slink-security-muid",
+      );
+
+      expect(() => created.markVerified(mismatchedKeys)).toThrow(
+        /signature and canonical hash/i,
+      );
+      created.markVerified(matchingKeys);
+      expect(created.status).toBe("verified");
+      expect(created.verifiedAt).toBeInstanceOf(Date);
     });
 
     it("copies input and returned Date values", async () => {
