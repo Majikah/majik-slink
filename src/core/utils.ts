@@ -7,6 +7,7 @@ import {
   SLinkQueryParamsPolicy,
   SLinkSource,
   SLinkVerificationMethod,
+  SLinkUrlInput,
   UrlInfo,
 } from "./types.js";
 import {
@@ -123,6 +124,32 @@ export function assertUnlockedKey(key: MajikKey): void {
 // ─── URL normalisation ────────────────────────────────────────────────────────
 
 /**
+ * Convert a string or URL instance into an absolute URL string that has passed
+ * the SLink HTTP(S), credential, and size checks. URL instances are copied via
+ * href so the caller's mutable object is never retained or modified.
+ */
+export function normalizeSLinkUrlInput(rawUrl: SLinkUrlInput): string {
+  let value: string;
+  if (typeof rawUrl === "string") {
+    value = rawUrl;
+  } else if (rawUrl instanceof URL) {
+    value = rawUrl.href;
+  } else {
+    throw new MajikSLinkValidationError("URL must be provided as a string or URL instance.");
+  }
+
+  assertValidHttpUrl(value);
+  let normalized: string;
+  try {
+    normalized = new URL(value).href;
+  } catch (err) {
+    throw new MajikSLinkValidationError("URL must be an absolute, valid URL.", err);
+  }
+  assertValidHttpUrl(normalized);
+  return normalized;
+}
+
+/**
  * Normalize an untrusted query-parameter policy into its canonical persisted
  * representation. The default policy includes every query parameter.
  */
@@ -177,11 +204,10 @@ export function normalizeQueryParamsPolicy(
  *
  * Returns null when the URL cannot be resolved to a valid PSL domain.
  */
-export function parseUrlInfo(rawUrl: string): UrlInfo | null {
+export function parseUrlInfo(rawUrl: SLinkUrlInput): UrlInfo | null {
   try {
-    assertValidHttpUrl(rawUrl);
-
-    const parsedUrl = new URL(rawUrl);
+    const normalizedUrl = normalizeSLinkUrlInput(rawUrl);
+    const parsedUrl = new URL(normalizedUrl);
     const hostnameStr = parsedUrl.hostname;
 
     const pslResult = psl.parse(hostnameStr);
