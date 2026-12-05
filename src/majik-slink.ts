@@ -45,7 +45,6 @@ import {
   assertMajikKey,
   assertNonEmptyString,
   assertUnlockedKey,
-  assertValidHttpUrl,
   buildCanonical,
   defaultVerificationMethod,
   detectSource,
