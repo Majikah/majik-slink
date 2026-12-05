@@ -1,7 +1,10 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { MajikSLink } from "../src/majik-slink";
 import { MajikKey } from "@majikah/majik-key";
-import { MajikSignature } from "@majikah/majik-signature";
+import {
+  MajikSignature,
+  MajikSignatureEnvelope,
+} from "@majikah/majik-signature";
 
 import { getTestKey } from "./helpers/crypto";
 import {
@@ -66,8 +69,10 @@ describe("MajikSLink Class Unit Tests", () => {
       // Crypto payload
       expect(slink.hash).toBeDefined();
       expect(slink.vCode.startsWith(CODE_PREFIX)).toBe(true);
-      expect(slink.signatureJSON).toBeDefined();
+      expect(slink.signature).toBeInstanceOf(MajikSignature);
       expect(slink.signatureJSON.signerId).toBe(keyA.fingerprint);
+      expect(slink.signatureJSON.signerEdPublicKey).toBeDefined();
+      expect(slink.signatureJSON.signerMlDsaPublicKey).toBeDefined();
     });
 
     it("should strip query parameters, fragments, and trailing slashes for the canonical cleanUrl", async () => {
@@ -177,40 +182,31 @@ describe("MajikSLink Class Unit Tests", () => {
       publicKeysB = MajikSignature.publicKeysFromMajikKey(keyB);
     });
 
-    it("should successfully verify using the correct externally-supplied public keys (.verify)", () => {
+    it("should verify standalone using public keys embedded in the full signature", () => {
+      const result = slink.verify();
+      expect(result.valid).toBe(true);
+      expect(result.signerId).toBe(keyA.fingerprint);
+    });
+
+    it("should also verify against externally supplied authenticated public keys", () => {
       const result = slink.verify(publicKeysA);
       expect(result.valid).toBe(true);
       expect(result.signerId).toBe(keyA.fingerprint);
     });
 
-    it("should fail verification when presented with non-matching public keys", () => {
+    it("should fail when externally supplied public keys do not match the signer", () => {
       const result = slink.verify(publicKeysB);
       expect(result.valid).toBe(false);
     });
 
-    it("should allow static verification of a bare JSON representation (.verifySignature)", () => {
-      const json = slink.toJSON();
-      const result = MajikSLink.verifySignature(json, publicKeysA);
+    it("should allow static standalone verification of a full JSON representation", () => {
+      const result = MajikSLink.verifySignature(slink.toJSON());
       expect(result.valid).toBe(true);
     });
 
-    it("should resolve the underlying MajikSignature instance caching it on success (.resolveSignature)", () => {
-      const signature = slink.resolveSignature(publicKeysA);
-      expect(signature).toBeInstanceOf(MajikSignature);
-      expect(signature.signerId).toBe(keyA.fingerprint);
-
-      // Testing the cached path
-      const cachedSignature = slink.resolveSignature(publicKeysA);
-      expect(cachedSignature).toBe(signature);
-    });
-
-    it("should throw an error resolving the signature if the provided keys mismatch the stored signerId", () => {
-      // Hydrate a fresh instance so we bypass the cached signature from previous tests
-      const freshSlink = MajikSLink.fromJSON(slink.toJSON());
-
-      expect(() => freshSlink.resolveSignature(publicKeysB)).toThrow(
-        MajikSLinkValidationError,
-      );
+    it("should verify a full JSON representation against supplied trusted keys", () => {
+      const result = MajikSLink.verifySignature(slink.toJSON(), publicKeysA);
+      expect(result.valid).toBe(true);
     });
   });
 
@@ -257,32 +253,94 @@ describe("MajikSLink Class Unit Tests", () => {
       );
     });
 
-    it("should flawlessly execute a JSON round-trip (.toJSON & .fromJSON)", () => {
+    it("should round-trip full JSON with a real MajikSignature instance", () => {
       const json = slink.toJSON();
       expect(typeof json).toBe("object");
+      expect(json.signature.signerId).toBe(keyA.fingerprint);
+      expect(json.signature.signerEdPublicKey).toBeDefined();
 
       const hydrated = MajikSLink.fromJSON(json);
       expect(hydrated).toBeInstanceOf(MajikSLink);
+      expect(hydrated.signature).toBeInstanceOf(MajikSignature);
       expect(hydrated.id).toBe(slink.id);
       expect(hydrated.hash).toBe(slink.hash);
-      expect(hydrated.signatureJSON.signerId).toBe(
-        slink.signatureJSON.signerId,
-      );
+      expect(hydrated.verify().valid).toBe(true);
     });
 
-    it("should flawlessly execute a Base64 string round-trip (.serialize & .deserialize)", () => {
+    it("should produce a metadata-only database projection", () => {
+      const compact = slink.toCompact();
+      expect(compact.id).toBe(slink.id);
+      expect(compact.hash).toBe(slink.hash);
+      expect(compact).not.toHaveProperty("signature");
+    });
+
+    it("should round-trip the detached MJKSIG bundle", async () => {
+      const bundle = slink.toBundle();
+      expect(bundle.version).toBe(1);
+      expect(bundle.compact).not.toHaveProperty("signature");
+      expect(bundle.mjksig).toBeInstanceOf(Blob);
+      expect(bundle.mjksig.type).toBe("application/vnd.majikah.mjksig");
+
+      const hydrated = await MajikSLink.fromBundle(bundle);
+      expect(hydrated).toBeInstanceOf(MajikSLink);
+      expect(hydrated.signature).toBeInstanceOf(MajikSignature);
+      expect(hydrated.id).toBe(slink.id);
+      expect(hydrated.verify().valid).toBe(true);
+    });
+
+    it("should accept Blob/FileLike input alongside compact JSON", async () => {
+      const bundle = slink.toBundle();
+      const blob = new Blob([await bundle.mjksig.arrayBuffer()], {
+        type: "application/vnd.majikah.mjksig",
+      });
+      const hydrated = await MajikSLink.fromBundle(bundle.compact, blob);
+
+      expect(hydrated.id).toBe(slink.id);
+      expect(hydrated.verify().valid).toBe(true);
+    });
+
+    it("should reject a detached signature that does not match compact metadata", async () => {
+      const bundle = slink.toBundle();
+      const mismatchedCompact = {
+        ...bundle.compact,
+        path: "/tampered",
+      };
+
+      await expect(
+        MajikSLink.fromBundle(mismatchedCompact, bundle.mjksig),
+      ).rejects.toThrow(MajikSLinkSerializationError);
+    });
+
+    it("should reject an envelope containing more than one signature", async () => {
+      const other = await MajikSLink.create(
+        "https://example.com/other",
+        keyB,
+        dummyUserId,
+        dummyMuid,
+      );
+      const multiSignature = MajikSignatureEnvelope.empty()
+        .withSignature(slink.signature.toJSON())
+        .withSignature(other.signature.toJSON())
+        .toMJKSIG();
+
+      await expect(
+        MajikSLink.fromBundle(slink.toCompact(), multiSignature),
+      ).rejects.toThrow(/exactly one signature/i);
+    });
+
+    it("should round-trip through the full-JSON Base64 transport", () => {
       const base64 = slink.serialize();
       expect(typeof base64).toBe("string");
 
       const hydrated = MajikSLink.deserialize(base64);
       expect(hydrated.domain).toBe(slink.domain);
       expect(hydrated.vCode).toBe(slink.vCode);
+      expect(hydrated.signature).toBeInstanceOf(MajikSignature);
+      expect(hydrated.verify().valid).toBe(true);
     });
 
     it("should throw a Validation Error when deserializing malformed JSON missing required fields", () => {
-      const badJson = { version: 1, id: "incomplete" }; // Missing user_id, muid, etc.
-
-      // Expect a validation error because the base fields fail validation before hydration finishes
+      const badJson = { version: 1, id: "incomplete" };
       expect(() => MajikSLink.fromJSON(badJson)).toThrow(
         MajikSLinkValidationError,
       );
@@ -291,6 +349,14 @@ describe("MajikSLink Class Unit Tests", () => {
     it("should throw a Serialization Error for an invalid claim_type", () => {
       const json = slink.toJSON();
       (json as any).claim_type = "invalid_claim";
+      expect(() => MajikSLink.fromJSON(json)).toThrow(
+        MajikSLinkSerializationError,
+      );
+    });
+
+    it("should reject compact-signature JSON in the full JSON parser", () => {
+      const json = slink.toJSON() as any;
+      json.signature = slink.signature.toCompact();
       expect(() => MajikSLink.fromJSON(json)).toThrow(
         MajikSLinkSerializationError,
       );
