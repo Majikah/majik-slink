@@ -22,6 +22,7 @@ import {
   SLinkSource,
   SLinkVerificationMethod,
   SLinkVerificationStatus,
+  SLinkUrlInput,
   UrlInfo,
 } from "./core/types.js";
 import {
@@ -50,6 +51,7 @@ import {
   detectSource,
   generateId,
   parseUrlInfo,
+  normalizeSLinkUrlInput,
   normalizeQueryParamsPolicy,
   sha256Hex,
 } from "./core/utils.js";
@@ -440,8 +442,9 @@ export class MajikSLink {
   /**
    * Create and sign a new MajikSLink.
    *
-   * @param rawUrl   The public URL to sign. The queryParams policy determines
-   *                 which query entries are authenticated; fragments are excluded.
+   * @param rawUrl   The public URL to sign as a string or URL instance. The
+   *                 input is copied and normalized before signing; queryParams
+   *                 determines which query entries are authenticated.
    * @param key      An unlocked MajikKey with signing keys present.
    * @param userId   The ID of the user who owns this SLink.
    * @param options  Optional overrides, including the signed queryParams policy.
@@ -459,7 +462,7 @@ export class MajikSLink {
    *   console.log(slink.vCode); // "majik-slink:a1b2c3d4…"
    */
   static async create(
-    rawUrl: string,
+    rawUrl: SLinkUrlInput,
     key: MajikKey,
     userId: string,
     muid: string,
@@ -472,18 +475,17 @@ export class MajikSLink {
       queryParams?: SLinkQueryParamsPolicy; // defaults to { mode: "all" }
     },
   ): Promise<MajikSLink> {
-    // ── Validate inputs ──────────────────────────────────────────────────
-    assertNonEmptyString(rawUrl, "url");
+    // ── Validate and normalize inputs ───────────────────────────────────
     assertNonEmptyString(userId, "userId");
     assertNonEmptyString(muid, "Majik Universal ID");
     assertMajikKey(key);
     assertUnlockedKey(key);
-    assertValidHttpUrl(rawUrl);
 
-    const urlInfo = parseUrlInfo(rawUrl);
+    const normalizedUrl = normalizeSLinkUrlInput(rawUrl);
+    const urlInfo = parseUrlInfo(normalizedUrl);
     if (!urlInfo) {
       throw new MajikSLinkValidationError(
-        `Could not parse URL into a valid domain: "${rawUrl}". Ensure it is a public https:// URL.`,
+        `Could not parse URL into a valid registered domain: "${normalizedUrl}". Ensure it is a public HTTP(S) URL.`,
       );
     }
 
@@ -580,7 +582,7 @@ export class MajikSLink {
       tld: urlInfo.tld,
       subdomain: urlInfo.subdomain,
       path: urlInfo.path,
-      url: rawUrl,
+      url: normalizedUrl,
       clean_url: urlInfo.cleanUrl,
       query_params: queryParams,
       hash,
@@ -611,15 +613,9 @@ export class MajikSLink {
    *   if (preview) setChallenge(preview.v_code);
    */
   static async generateChallenge(
-    rawUrl: string,
+    rawUrl: SLinkUrlInput,
     queryParamsInput?: SLinkQueryParamsPolicy,
   ): Promise<SLinkCodePreview | null> {
-    try {
-      assertValidHttpUrl(rawUrl);
-    } catch {
-      return null;
-    }
-
     const urlInfo = parseUrlInfo(rawUrl);
     if (!urlInfo) return null;
 
@@ -797,8 +793,8 @@ export class MajikSLink {
    *   slink.isSameResource(otherSlink); // true/false
    *   slink.isSameResource("https://youtube.com/watch?v=abc"); // true/false/null
    */
-  isSameResource(other: MajikSLink | string): boolean | null {
-    if (typeof other === "string") {
+  isSameResource(other: MajikSLink | SLinkUrlInput): boolean | null {
+    if (typeof other === "string" || other instanceof URL) {
       const info = parseUrlInfo(other);
       if (!info) return null; // Indicates parse error
 
