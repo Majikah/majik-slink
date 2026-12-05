@@ -6,8 +6,25 @@ import {
   normalizeSLinkUrl,
   toURL,
 } from "../src/utils.js";
+import { parseSLinkUrl } from "../src/core/utils.js";
 
 describe("public URL utilities", () => {
+  it("shares a detached normalized URL instance and parsed metadata internally", () => {
+    const input = new URL("HTTPS://WWW.EXAMPLE.COM:443/path/");
+    const parsed = parseSLinkUrl(input);
+
+    expect(parsed.url).toBeInstanceOf(URL);
+    expect(parsed.url).not.toBe(input);
+    expect(parsed.normalizedUrl).toBe(parsed.url.href);
+    expect(parsed.normalizedUrl).toBe("https://www.example.com/path/");
+    expect(parsed.urlInfo?.domain).toBe("example.com");
+    expect(input.href).toBe("https://www.example.com/path/");
+
+    const ineligible = parseSLinkUrl("https://localhost/path");
+    expect(ineligible.urlInfo).toBeNull();
+    expect(ineligible.url.href).toBe("https://localhost/path");
+  });
+
   it("converts strings and copies URL instances without mutating the source", () => {
     const input = new URL("HTTPS://EXAMPLE.COM:443/path?a=1");
     const original = input.href;
