@@ -13,6 +13,8 @@ import {
 import {
   MajikSLinkConstructorOptions,
   MajikSLinkJSON,
+  MajikSLinkBundle,
+  MajikSLinkCompactJSON,
   SLinkClaimType,
   SLinkCodePreview,
   SLinkSource,
