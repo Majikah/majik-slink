@@ -129,6 +129,67 @@ describe("MajikSLink Class Unit Tests", () => {
       expect(first.verify().valid).toBe(true);
     });
 
+    it("supports excluding selected query parameters while signing all remaining entries", async () => {
+      const queryParams = { mode: "exclude", keys: ["utm_source", "ref"] } as const;
+      const first = await MajikSLink.create(
+        "https://www.youtube.com/watch?v=abc123&utm_source=one&list=PL1&ref=home",
+        keyA,
+        dummyUserId,
+        dummyMuid,
+        { queryParams },
+      );
+      const sameResource = await MajikSLink.create(
+        "https://www.youtube.com/watch?utm_source=two&v=abc123&ref=elsewhere&list=PL1",
+        keyB,
+        dummyUserId,
+        dummyMuid,
+        { queryParams },
+      );
+      const changedIncludedParameter = await MajikSLink.create(
+        "https://www.youtube.com/watch?v=abc123&utm_source=one&list=PL2&ref=home",
+        keyB,
+        dummyUserId,
+        dummyMuid,
+        { queryParams },
+      );
+
+      expect(first.queryParams).toEqual({
+        mode: "exclude",
+        keys: ["ref", "utm_source"],
+      });
+      expect(first.hash).toBe(sameResource.hash);
+      expect(first.hash).not.toBe(changedIncludedParameter.hash);
+      expect(first.verify().valid).toBe(true);
+    });
+
+    it("preserves duplicate non-excluded query values and their relative order", async () => {
+      const queryParams = { mode: "exclude", keys: ["utm_source"] } as const;
+      const first = await MajikSLink.create(
+        "https://example.com/watch?id=one&utm_source=x&id=two",
+        keyA,
+        dummyUserId,
+        dummyMuid,
+        { queryParams },
+      );
+      const sameValues = await MajikSLink.create(
+        "https://example.com/watch?id=one&id=two&utm_source=y",
+        keyB,
+        dummyUserId,
+        dummyMuid,
+        { queryParams },
+      );
+      const reversedValues = await MajikSLink.create(
+        "https://example.com/watch?id=two&id=one&utm_source=x",
+        keyB,
+        dummyUserId,
+        dummyMuid,
+        { queryParams },
+      );
+
+      expect(first.hash).toBe(sameValues.hash);
+      expect(first.hash).not.toBe(reversedValues.hash);
+    });
+
     it("preserves duplicate allowlisted query values and their relative order", async () => {
       const queryParams = { mode: "allowlist", keys: ["v"] } as const;
       const first = await MajikSLink.create(
@@ -278,11 +339,24 @@ describe("MajikSLink Class Unit Tests", () => {
         "https://youtube.com/watch?v=abc&utm_source=one",
         { mode: "allowlist", keys: ["v"] },
       );
+      const excluding = await MajikSLink.generateChallenge(
+        "https://youtube.com/watch?v=abc&utm_source=one&list=PL1",
+        { mode: "exclude", keys: ["utm_source"] },
+      );
+      const excludingNoiseOnly = await MajikSLink.generateChallenge(
+        "https://youtube.com/watch?utm_source=two&v=abc&list=PL1",
+        { mode: "exclude", keys: ["utm_source"] },
+      );
 
       expect(challenge1?.hash).not.toBe(challenge2?.hash);
       expect(noParams1?.hash).toBe(noParams2?.hash);
       expect(allowlisted?.urlInfo.canonical).toContain('"mode":"allowlist"');
       expect(allowlisted?.queryParams).toEqual({ mode: "allowlist", keys: ["v"] });
+      expect(excluding?.hash).toBe(excludingNoiseOnly?.hash);
+      expect(excluding?.queryParams).toEqual({
+        mode: "exclude",
+        keys: ["utm_source"],
+      });
     });
   });
 
@@ -422,6 +496,30 @@ describe("MajikSLink Class Unit Tests", () => {
       expect(created.queryParams).toEqual({
         mode: "allowlist",
         keys: ["id", "v"],
+      });
+
+      const fromJson = MajikSLink.fromJSON(created.toJSON());
+      expect(fromJson.queryParams).toEqual(created.queryParams);
+      expect(fromJson.verify().valid).toBe(true);
+
+      const fromBundle = await MajikSLink.fromBundle(created.toBundle());
+      expect(fromBundle.queryParams).toEqual(created.queryParams);
+      expect(fromBundle.hash).toBe(created.hash);
+      expect(fromBundle.verify().valid).toBe(true);
+    });
+
+    it("preserves an exclusion policy through full JSON and detached bundle round-trips", async () => {
+      const created = await MajikSLink.create(
+        "https://example.com/resource?id=123&utm_source=campaign&ref=homepage",
+        keyA,
+        dummyUserId,
+        dummyMuid,
+        { queryParams: { mode: "exclude", keys: ["utm_source", "ref"] } },
+      );
+
+      expect(created.queryParams).toEqual({
+        mode: "exclude",
+        keys: ["ref", "utm_source"],
       });
 
       const fromJson = MajikSLink.fromJSON(created.toJSON());

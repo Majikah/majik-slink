@@ -40,10 +40,11 @@ The query policy accepts exactly one of these shapes:
 ```typescript
 { mode: "all" }
 { mode: "allowlist", keys: ["v"] }
+{ mode: "exclude", keys: ["utm_source", "ref"] }
 { mode: "none" }
 ```
 
-The default is `{ mode: "all" }`. Allowlist keys are matched case-sensitively after `URLSearchParams` decoding, deduplicated, sorted, and bounded to 64 names of at most 256 characters each. Matching query occurrences retain their original order and duplicates. An empty allowlist is invalid; use `none` to exclude every query value. The resolved policy is persisted as `query_params` and is part of the signed canonical payload.
+The default is `{ mode: "all" }`. Allowlist and exclusion keys are matched case-sensitively after `URLSearchParams` decoding, deduplicated, sorted, and bounded to 64 names of at most 256 characters each. Allowlist signs only matching entries; exclude signs every entry except matching names. Remaining query occurrences retain their original order and duplicates. Empty key lists are invalid; use `all` for no exclusions or `none` to exclude every query value. The resolved policy is persisted as `query_params` and is part of the signed canonical payload.
 
 Compact records reject:
 - A missing required metadata property.
@@ -146,9 +147,9 @@ A successful `fromBundle()` establishes that:
 3. The signature verifies against its embedded public keys over the SLink canonical URL.
 4. The compact hash and verification code match that canonical URL.
 
-The v1 canonical payload covers registered domain, subdomain, path, the persisted `query_params` policy, and the selected query name/value pairs. The default `{ mode: "all" }` signs every query entry. `{ mode: "allowlist", keys: ["v"] }` signs only the matching YouTube video ID and ignores unlisted tracking or context parameters. `{ mode: "none" }` signs no query values. The policy itself is part of the canonical payload, so changing the mode or allowlist invalidates the signature.
+The v1 canonical payload covers registered domain, subdomain, path, the persisted `query_params` policy, and the selected query name/value pairs. The default `{ mode: "all" }` signs every query entry. `{ mode: "allowlist", keys: ["v"] }` signs only the matching YouTube video ID and ignores unlisted tracking or context parameters. `{ mode: "exclude", keys: ["utm_source", "ref"] }` signs every query entry except those named keys. `{ mode: "none" }` signs no query values. The policy itself is part of the canonical payload, so changing the mode or its key list invalidates the signature.
 
-Query names are matched case-sensitively after WHATWG `URLSearchParams` decoding. Duplicate occurrences of allowed keys and their original order are retained. Allowlist keys are deduplicated and sorted in the stored policy. No parameter names are automatically classified as tracking noise. Scheme, port, and fragment remain unsigned; excluded query values are also unauthenticated and must not be used as trusted resource selectors or fetch targets. Embedded username/password credentials are rejected.
+Query names are matched case-sensitively after WHATWG `URLSearchParams` decoding. Duplicate occurrences of signed entries and their original order are retained. Allowlist and exclusion keys are deduplicated and sorted in the stored policy. No parameter names are automatically classified as tracking noise. Scheme, port, and fragment remain unsigned; excluded query values are also unauthenticated and must not be used as trusted resource selectors or fetch targets. Embedded username/password credentials are rejected.
 
 This is not proof that the embedded keys belong to the claimed MUID. The SLink signature authenticates the canonical URL payload and its signed timestamp; fields such as id, user_id, muid, source, claim_type, verification_method, status, and verified_at are application/database metadata and are not bound by that URL signature. Protect these fields with server-side authorization and database policies. In particular, never treat a client-supplied status of verified as proof that an ownership challenge was completed.
 

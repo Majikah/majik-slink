@@ -148,7 +148,7 @@ function validateSLinkMetadataRecord(
     throw new TypeError("verified records must include verified_at");
   }
   const queryParams = normalizeQueryParamsPolicy(record.query_params);
-  if (queryParams.mode === "allowlist") {
+  if (queryParams.mode === "allowlist" || queryParams.mode === "exclude") {
     const rawKeys = (record.query_params as { keys?: unknown[] }).keys;
     if (
       !Array.isArray(rawKeys) ||
@@ -193,7 +193,7 @@ function validateSLinkMetadataRecord(
  * publicly-accessible URL by:
  *
  *   1. Normalizing the URL's domain, subdomain, and path, then applying the
- *      signed query-parameter policy (all, allowlist, or none).
+ *      signed query-parameter policy (all, allowlist, exclude, or none).
  *   2. Deriving a short, deterministic verification code from the selected
  *      canonical URL parts and query values. Fragments are never included.
  *   3. Signing the canonical URL string with the signer's MajikKey via
@@ -343,8 +343,9 @@ export class MajikSLink {
   }
   /** Resolved signed query-parameter policy. Returned as a defensive snapshot. */
   get queryParams(): SLinkQueryParamsPolicy {
-    return this._query_params.mode === "allowlist"
-      ? { mode: "allowlist", keys: [...this._query_params.keys] }
+    return this._query_params.mode === "allowlist" ||
+      this._query_params.mode === "exclude"
+      ? { mode: this._query_params.mode, keys: [...this._query_params.keys] }
       : { mode: this._query_params.mode };
   }
 
@@ -491,7 +492,7 @@ export class MajikSLink {
       queryParams = normalizeQueryParamsPolicy(options?.queryParams);
     } catch (err) {
       throw new MajikSLinkValidationError(
-        'queryParams must be { mode: "all" }, { mode: "none" }, or { mode: "allowlist", keys: [...] }.',
+        'queryParams must be { mode: "all" }, { mode: "none" }, { mode: "allowlist", keys: [...] }, or { mode: "exclude", keys: [...] }.',
         err,
       );
     }
