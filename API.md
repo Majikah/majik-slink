@@ -24,7 +24,7 @@ A change to the database projection or artifact storage layout does not, by itse
 - `domain`, `subdomain`, `path`, `url`: normalized URL metadata
 - `hash`: lowercase 64-character SHA-256 hex digest
 - `v_code`: `majik-slink:` plus the first 32 hash characters
-- `source`, `claim_type`, `verification_method`, `status`: validated enum fields; source must match the platform derived from the registered domain
+- `source`, `claim_type`, `verification_method`, `status`: validated enum fields; source must match recognized platforms derived from the registered domain; unrecognized domains may use website or other
 - `timestamp`, `verified_at`: canonical ISO-8601 UTC strings; `verified_at` records the most recent successful verification and may be null
 - `signature`: full `MajikSignatureJSON`, with content type `majik-slink/url` and timestamp equal to the SLink timestamp
 

@@ -188,6 +188,21 @@ describe("SLink hostile-input and serialization hardening", () => {
       );
     });
 
+    it("accepts website as the generic category for unrecognized domains", async () => {
+      const customDomain = await MajikSLink.create(
+        "https://example.org/about",
+        key,
+        "slink-security-user",
+        "slink-security-muid",
+      );
+      expect(customDomain.source).toBe("other");
+      const websiteRecord = {
+        ...customDomain.toJSON(),
+        source: "website",
+      };
+      expect(MajikSLink.fromJSON(websiteRecord).source).toBe("website");
+    });
+
     it("rejects unsupported versions, invalid enums, and mismatched URL metadata", () => {
       const unsupported = { ...slink.toJSON(), version: 99 };
       expect(() => MajikSLink.fromJSON(unsupported)).toThrow(

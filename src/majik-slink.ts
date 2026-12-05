@@ -152,7 +152,11 @@ function validateSLinkMetadataRecord(
     urlInfo.subdomain !== record.subdomain || urlInfo.path !== record.path) {
     throw new TypeError("The stored URL does not match its domain, subdomain, and path fields");
   }
-  if (record.source !== detectSource(urlInfo.sld)) {
+  const detectedSource = detectSource(urlInfo.sld);
+  if (
+    record.source !== detectedSource &&
+    !(detectedSource === "other" && record.source === "website")
+  ) {
     throw new TypeError("source does not match the platform derived from the registered domain");
   }
   if (includeSignature && (record.signature === null ||
