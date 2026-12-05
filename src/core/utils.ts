@@ -198,53 +198,67 @@ export function normalizeQueryParamsPolicy(
 }
 
 /**
- * Parse and normalize a URL into its constituent parts. Query entries are
- * decoded using URLSearchParams while preserving occurrence order and
- * duplicate names. Fragments and credentials are not retained.
- *
- * Returns null when the URL cannot be resolved to a valid PSL domain.
+ * Parse and normalize a SLink URL once, returning both its canonical href and
+ * structured metadata. URL validation errors are preserved; a URL without a
+ * registered public-suffix domain returns urlInfo=null.
+ */
+export interface ParsedSLinkUrl {
+  normalizedUrl: string;
+  urlInfo: UrlInfo | null;
+}
+
+export function parseSLinkUrl(rawUrl: SLinkUrlInput): ParsedSLinkUrl {
+  const normalizedUrl = normalizeSLinkUrlInput(rawUrl);
+  const parsedUrl = new URL(normalizedUrl);
+  const hostnameStr = parsedUrl.hostname;
+
+  const pslResult = psl.parse(hostnameStr);
+  if ("error" in pslResult && pslResult.error) {
+    return { normalizedUrl, urlInfo: null };
+  }
+
+  const parsed = pslResult as psl.ParsedDomain;
+  if (!parsed.domain) return { normalizedUrl, urlInfo: null };
+
+  const sld = parsed.sld ?? hostnameStr;
+  const tld = parsed.tld ?? "";
+  const subdomain = parsed.subdomain ?? null;
+  const domain = parsed.domain;
+
+  // Normalize path: strip trailing slash unless it is the root.
+  let path = parsedUrl.pathname;
+  if (path !== "/" && path.endsWith("/")) {
+    path = path.slice(0, -1);
+  }
+  if (!path) path = "/";
+
+  const cleanUrl = `${parsedUrl.protocol}//${hostnameStr}${path}`;
+  const queryEntries = Array.from(parsedUrl.searchParams.entries());
+
+  // The default preview canonicalization includes all query parameters.
+  const canonical = buildCanonical(
+    subdomain,
+    sld,
+    tld,
+    path,
+    { mode: "all" },
+    queryEntries,
+  );
+
+  return {
+    normalizedUrl,
+    urlInfo: { domain, sld, tld, subdomain, path, cleanUrl, queryEntries, canonical },
+  };
+}
+
+/**
+ * Parse URL metadata, returning null for malformed, ineligible, or
+ * unregistered-domain inputs. Use parseSLinkUrl when the normalized href is
+ * also needed so validation and PSL parsing only happen once.
  */
 export function parseUrlInfo(rawUrl: SLinkUrlInput): UrlInfo | null {
   try {
-    const normalizedUrl = normalizeSLinkUrlInput(rawUrl);
-    const parsedUrl = new URL(normalizedUrl);
-    const hostnameStr = parsedUrl.hostname;
-
-    const pslResult = psl.parse(hostnameStr);
-
-    // psl.parse returns a ParsedDomain | { error } union
-    if ("error" in pslResult && pslResult.error) return null;
-
-    const parsed = pslResult as psl.ParsedDomain;
-
-    if (!parsed.domain) return null;
-
-    const sld = parsed.sld ?? hostnameStr;
-    const tld = parsed.tld ?? "";
-    const subdomain = parsed.subdomain ?? null;
-    const domain = parsed.domain; // e.g. "youtube.com"
-
-    // Normalise path: strip trailing slash unless it is the root
-    let path = parsedUrl.pathname;
-    if (path !== "/" && path.endsWith("/")) {
-      path = path.slice(0, -1);
-    }
-    if (!path) path = "/";
-
-    const cleanUrl = `${parsedUrl.protocol}//${hostnameStr}${path}`;
-    const queryEntries = Array.from(parsedUrl.searchParams.entries());
-
-    // The default preview canonicalization includes all query parameters.
-    const canonical = buildCanonical(
-      subdomain,
-      sld,
-      tld,
-      path,
-      { mode: "all" },
-      queryEntries,
-    );
-
-    return { domain, sld, tld, subdomain, path, cleanUrl, queryEntries, canonical };
+    return parseSLinkUrl(rawUrl).urlInfo;
   } catch {
     return null;
   }
