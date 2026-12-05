@@ -75,7 +75,7 @@ describe("MajikSLink Class Unit Tests", () => {
       expect(slink.signatureJSON.signerMlDsaPublicKey).toBeDefined();
     });
 
-    it("should strip query parameters, fragments, and trailing slashes for the canonical cleanUrl", async () => {
+    it("keeps cleanUrl query-free while signing all query parameters by default", async () => {
       const noisyUrl =
         "https://github.com/majikah/repo/?utm_source=test&ref=123#readme";
       const slink = await MajikSLink.create(
@@ -84,10 +84,118 @@ describe("MajikSLink Class Unit Tests", () => {
         dummyUserId,
         dummyMuid,
       );
+      const changedQuery = await MajikSLink.create(
+        "https://github.com/majikah/repo?utm_source=other&ref=123",
+        keyA,
+        dummyUserId,
+        dummyMuid,
+      );
 
       expect(slink.cleanUrl).toBe("https://github.com/majikah/repo");
       expect(slink.path).toBe("/majikah/repo");
       expect(slink.source).toBe("github");
+      expect(slink.queryParams).toEqual({ mode: "all" });
+      expect(slink.hash).not.toBe(changedQuery.hash);
+      expect(slink.verify().valid).toBe(true);
+    });
+
+    it("supports allowlisting resource identity parameters while excluding tracking noise", async () => {
+      const queryParams = { mode: "allowlist", keys: ["v"] } as const;
+      const first = await MajikSLink.create(
+        "https://www.youtube.com/watch?v=abc123&utm_source=one&ref=home&list=PL1",
+        keyA,
+        dummyUserId,
+        dummyMuid,
+        { queryParams },
+      );
+      const sameVideo = await MajikSLink.create(
+        "https://www.youtube.com/watch?ref=elsewhere&v=abc123&utm_campaign=two&list=PL2",
+        keyB,
+        dummyUserId,
+        dummyMuid,
+        { queryParams },
+      );
+      const otherVideo = await MajikSLink.create(
+        "https://www.youtube.com/watch?v=xyz789&utm_source=one",
+        keyA,
+        dummyUserId,
+        dummyMuid,
+        { queryParams },
+      );
+
+      expect(first.queryParams).toEqual({ mode: "allowlist", keys: ["v"] });
+      expect(first.hash).toBe(sameVideo.hash);
+      expect(first.hash).not.toBe(otherVideo.hash);
+      expect(first.verify().valid).toBe(true);
+    });
+
+    it("preserves duplicate allowlisted query values and their relative order", async () => {
+      const queryParams = { mode: "allowlist", keys: ["v"] } as const;
+      const first = await MajikSLink.create(
+        "https://example.com/watch?v=one&utm_source=x&v=two",
+        keyA,
+        dummyUserId,
+        dummyMuid,
+        { queryParams },
+      );
+      const sameValues = await MajikSLink.create(
+        "https://example.com/watch?utm_source=y&v=one&v=two",
+        keyB,
+        dummyUserId,
+        dummyMuid,
+        { queryParams },
+      );
+      const reversedValues = await MajikSLink.create(
+        "https://example.com/watch?v=two&v=one",
+        keyB,
+        dummyUserId,
+        dummyMuid,
+        { queryParams },
+      );
+
+      expect(first.hash).toBe(sameValues.hash);
+      expect(first.hash).not.toBe(reversedValues.hash);
+    });
+
+    it("supports excluding every query parameter with the none policy", async () => {
+      const queryParams = { mode: "none" } as const;
+      const first = await MajikSLink.create(
+        "https://example.com/resource?a=1&b=2",
+        keyA,
+        dummyUserId,
+        dummyMuid,
+        { queryParams },
+      );
+      const second = await MajikSLink.create(
+        "https://example.com/resource?utm_source=elsewhere&ref=home",
+        keyB,
+        dummyUserId,
+        dummyMuid,
+        { queryParams },
+      );
+
+      expect(first.hash).toBe(second.hash);
+      expect(first.verify().valid).toBe(true);
+      expect(first.queryParams).toEqual({ mode: "none" });
+    });
+
+    it("binds the query policy itself into the canonical signature", async () => {
+      const all = await MajikSLink.create(
+        "https://example.com/resource",
+        keyA,
+        dummyUserId,
+        dummyMuid,
+        { queryParams: { mode: "all" } },
+      );
+      const none = await MajikSLink.create(
+        "https://example.com/resource",
+        keyA,
+        dummyUserId,
+        dummyMuid,
+        { queryParams: { mode: "none" } },
+      );
+
+      expect(all.hash).not.toBe(none.hash);
     });
 
     it("should set appropriate default verification methods for different claim types", async () => {
@@ -151,16 +259,30 @@ describe("MajikSLink Class Unit Tests", () => {
       expect(challenge).toBeNull();
     });
 
-    it("should generate identical v_codes for URLs that resolve to the same canonical resource", async () => {
+    it("applies the requested query-parameter policy to challenge previews", async () => {
       const challenge1 = await MajikSLink.generateChallenge(
         "https://x.com/profile",
       );
       const challenge2 = await MajikSLink.generateChallenge(
         "https://x.com/profile?tracker=123#top",
       );
+      const noParams1 = await MajikSLink.generateChallenge(
+        "https://x.com/profile?a=1",
+        { mode: "none" },
+      );
+      const noParams2 = await MajikSLink.generateChallenge(
+        "https://x.com/profile?utm_source=other",
+        { mode: "none" },
+      );
+      const allowlisted = await MajikSLink.generateChallenge(
+        "https://youtube.com/watch?v=abc&utm_source=one",
+        { mode: "allowlist", keys: ["v"] },
+      );
 
-      expect(challenge1?.v_code).toBe(challenge2?.v_code);
-      expect(challenge1?.hash).toBe(challenge2?.hash);
+      expect(challenge1?.hash).not.toBe(challenge2?.hash);
+      expect(noParams1?.hash).toBe(noParams2?.hash);
+      expect(allowlisted?.urlInfo.canonical).toContain('"mode":"allowlist"');
+      expect(allowlisted?.queryParams).toEqual({ mode: "allowlist", keys: ["v"] });
     });
   });
 
@@ -288,6 +410,30 @@ describe("MajikSLink Class Unit Tests", () => {
       expect(hydrated.verify().valid).toBe(true);
     });
 
+    it("preserves normalized query policy through full JSON and detached bundle round-trips", async () => {
+      const created = await MajikSLink.create(
+        "https://youtube.com/watch?v=abc123&utm_source=test",
+        keyA,
+        dummyUserId,
+        dummyMuid,
+        { queryParams: { mode: "allowlist", keys: ["v", "id", "v"] } },
+      );
+
+      expect(created.queryParams).toEqual({
+        mode: "allowlist",
+        keys: ["id", "v"],
+      });
+
+      const fromJson = MajikSLink.fromJSON(created.toJSON());
+      expect(fromJson.queryParams).toEqual(created.queryParams);
+      expect(fromJson.verify().valid).toBe(true);
+
+      const fromBundle = await MajikSLink.fromBundle(created.toBundle());
+      expect(fromBundle.queryParams).toEqual(created.queryParams);
+      expect(fromBundle.hash).toBe(created.hash);
+      expect(fromBundle.verify().valid).toBe(true);
+    });
+
     it("should accept Blob/FileLike input alongside compact JSON", async () => {
       const bundle = slink.toBundle();
       const blob = new Blob([await bundle.mjksig.arrayBuffer()], {
@@ -401,21 +547,37 @@ describe("MajikSLink Class Unit Tests", () => {
       expect(slink.dnsRecordValue).toBe(`majik-slink-verify=${slink.vCode}`);
     });
 
-    it("should identify when comparing to the same resource (.isSameResource)", async () => {
-      const noisyUrl = `${standardUrl}?tracked=true#comments`;
-
-      // String comparison
-      expect(slink.isSameResource(noisyUrl)).toBe(true);
-      expect(slink.isSameResource("https://different.com")).toBe(false);
-
-      // Object comparison
-      const identicalSLink = await MajikSLink.create(
+    it("compares resources using the resolved signed query policy", async () => {
+      const noisyUrl =
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ&utm_source=tracking#comments";
+      const queryParams = { mode: "allowlist", keys: ["v"] } as const;
+      const allowlisted = await MajikSLink.create(
+        standardUrl,
+        keyA,
+        dummyUserId,
+        dummyMuid,
+        { queryParams },
+      );
+      const sameVideo = await MajikSLink.create(
         noisyUrl,
         keyB,
         dummyUserId,
         dummyMuid,
+        { queryParams },
       );
-      expect(slink.isSameResource(identicalSLink)).toBe(true);
+      const otherVideo = await MajikSLink.create(
+        "https://www.youtube.com/watch?v=another-video&utm_source=tracking",
+        keyB,
+        dummyUserId,
+        dummyMuid,
+        { queryParams },
+      );
+
+      expect(slink.isSameResource(noisyUrl)).toBe(false);
+      expect(allowlisted.isSameResource(noisyUrl)).toBe(true);
+      expect(allowlisted.isSameResource(sameVideo)).toBe(true);
+      expect(allowlisted.isSameResource(otherVideo)).toBe(false);
+      expect(allowlisted.isSameResource("https://different.com")).toBe(false);
     });
 
     it("should return null for isSameResource if provided a malformed string URL", () => {
