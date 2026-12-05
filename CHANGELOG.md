@@ -2,7 +2,7 @@
 
 All notable changes to Majik SLink are documented here.
 
-## [Unreleased]
+## 1.0.0
 
 ### Developer experience
 
