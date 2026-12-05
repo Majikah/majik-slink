@@ -132,7 +132,9 @@ A successful `fromBundle()` establishes that:
 3. The signature verifies against its embedded public keys over the SLink canonical URL.
 4. The compact hash and verification code match that canonical URL.
 
-This is not proof that the embedded keys belong to the claimed MUID. Authenticate the key-to-MUID relationship through a trusted MUID source when identity authenticity matters. Independently perform DNS TXT or page-content challenge verification for ownership/attribution claims. Embedded public keys prove cryptographic consistency, not real-world identity or control of a URL.
+This is not proof that the embedded keys belong to the claimed MUID. The SLink signature authenticates the canonical URL payload and its signed timestamp; fields such as id, user_id, muid, source, claim_type, verification_method, status, and verified_at are application/database metadata and are not bound by that URL signature. Protect these fields with server-side authorization and database policies. In particular, never treat a client-supplied status of verified as proof that an ownership challenge was completed.
+
+Authenticate the key-to-MUID relationship through a trusted MUID source and supply those trusted public keys to verify() when identity authenticity matters. Independently perform DNS TXT or page-content challenge verification for ownership/attribution claims. Embedded public keys prove cryptographic consistency, not real-world identity or control of a URL.
 
 ## Runtime and CI
 

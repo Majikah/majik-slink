@@ -16,7 +16,9 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "API.md",
+    "CHANGELOG.md"
   ],
   "repository": {
     "type": "git",

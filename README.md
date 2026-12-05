@@ -204,6 +204,7 @@ All limits are enforced before expensive cryptographic reconstruction or binary 
 - MajikSLink.fromBundle() validates the compact schema before reading the artifact. It checks the artifact size before reading it, accepts only Blob, File, Uint8Array, or ArrayBuffer, requires exactly one SLink signature, verifies the signature, and recomputes the canonical URL hash and verification code.
 - MajikSLink.deserialize() requires canonical Base64 and valid UTF-8, applies encoded/decoded size ceilings, then validates the full JSON schema.
 - fromJSON() validates record structure and signature shape but does not itself establish signer identity or complete cryptographic trust. Call verify(); when signer identity matters, supply public keys authenticated through MUID. DNS TXT or page-content proof remains a separate application-level check.
+- The signature authenticates the canonical URL payload and its signed timestamp. Fields such as id, user_id, muid, source, claim_type, verification_method, status, and verified_at are application/database metadata and are not bound by that URL signature. Protect them with server-side authorization and database policies; never treat a client-supplied verified status as proof that a challenge was completed.
 - The SDK does not fetch or scrape the target URL. It does not prevent an application from making unsafe network requests with user-provided URLs; applications must apply their own SSRF controls, DNS/IP filtering, redirect policy, and request timeouts if they perform URL retrieval.
 
 ### Defensive-copy behavior
