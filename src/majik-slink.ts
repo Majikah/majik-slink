@@ -3,6 +3,7 @@
  */
 
 import type { MajikKey } from "@majikah/majik-key";
+import { sha256 } from "@noble/hashes/sha2.js";
 import {
   MajikSignature,
   MajikSignatureEnvelope,
@@ -51,6 +52,8 @@ import {
   sha256Hex,
 } from "./core/utils.js";
 
+
+const CONSTRUCTOR_TOKEN = Symbol("MajikSLink.internal-constructor");
 
 const SLINK_JSON_FIELDS = [
   "version", "id", "user_id", "muid", "domain", "subdomain", "path",
@@ -122,7 +125,10 @@ function validateSLinkMetadataRecord(
   }
   if (
     (record.claim_type === "reference" && record.verification_method !== null) ||
-    (record.claim_type === "attribution" && record.verification_method !== "page_content")
+    (record.claim_type === "attribution" && record.verification_method !== "page_content") ||
+    (record.claim_type === "ownership" &&
+      record.verification_method !== "dns_txt" &&
+      record.verification_method !== "page_content")
   ) {
     throw new TypeError("verification_method is incompatible with claim_type");
   }
@@ -132,6 +138,15 @@ function validateSLinkMetadataRecord(
   const timestamp = parseCanonicalIsoDate(record.timestamp, "timestamp");
   const verifiedAt = record.verified_at === null ? null :
     parseCanonicalIsoDate(record.verified_at, "verified_at");
+  if (record.status === "verified" && verifiedAt === null) {
+    throw new TypeError("verified records must include verified_at");
+  }
+  if (
+    record.claim_type === "reference" &&
+    (record.status === "pending" || record.status === "verified" || record.status === "failed")
+  ) {
+    throw new TypeError("reference claims cannot enter a challenge-verification state");
+  }
   const urlInfo = parseUrlInfo(record.url);
   if (!urlInfo || urlInfo.domain !== record.domain ||
     urlInfo.subdomain !== record.subdomain || urlInfo.path !== record.path) {
@@ -219,7 +234,13 @@ export class MajikSLink {
 
   // ── Private constructor — use MajikSLink.create() ────────────────────────
 
-  private constructor(data: MajikSLinkConstructorOptions) {
+  private constructor(
+    data: MajikSLinkConstructorOptions,
+    token: typeof CONSTRUCTOR_TOKEN,
+  ) {
+    if (token !== CONSTRUCTOR_TOKEN) {
+      throw new TypeError("MajikSLink instances must be created through the validated factory methods.");
+    }
     this._version = data.version;
     this._id = data.id;
     this._user_id = data.user_id;
@@ -283,7 +304,7 @@ export class MajikSLink {
     return this._path;
   }
 
-  /** Original URL as supplied by the user */
+  /** Original URL as supplied; v1 signatures do not bind scheme, port, query, or fragment. */
   get url(): string {
     return this._url;
   }
@@ -410,9 +431,9 @@ export class MajikSLink {
     options?: {
       id?: string;
       timestamp?: Date;
-      status?: SLinkVerificationStatus;
+      status?: "unverified" | "pending";
       claimType?: SLinkClaimType; // defaults to "ownership"
-      verificationMethod?: SLinkVerificationMethod; // defaults to null
+      verificationMethod?: SLinkVerificationMethod; // defaults by claim type
     },
   ): Promise<MajikSLink> {
     // ── Validate inputs ──────────────────────────────────────────────────
@@ -454,8 +475,16 @@ export class MajikSLink {
       throw new MajikSLinkValidationError("verificationMethod is incompatible with claimType.");
     }
     const status = options?.status ?? "unverified";
-    if (!SLINK_STATUSES.has(status)) {
-      throw new MajikSLinkValidationError("status is not a supported SLink verification status.");
+    if (status !== "unverified" && status !== "pending") {
+      throw new MajikSLinkValidationError(
+        "create() may only initialize an SLink as unverified or pending. " +
+          "Use the verification state methods after performing the required checks.",
+      );
+    }
+    if (claimType === "reference" && status === "pending") {
+      throw new MajikSLinkValidationError(
+        "Reference claims cannot be initialized as pending because they have no independent verification process.",
+      );
     }
 
     let timestampMs: number;
@@ -508,7 +537,7 @@ export class MajikSLink {
       verified_at: null,
       signature,
       timestamp: ts,
-    });
+    }, CONSTRUCTOR_TOKEN);
   }
 
   // ── Static: generateChallenge ─────────────────────────────────────────────
@@ -582,11 +611,28 @@ export class MajikSLink {
     const verificationKeys =
       publicKeys ?? this.#signature.extractPublicKeys();
 
-    return MajikSignature.verify(
+    const signatureResult = MajikSignature.verify(
       canonical,
       this.#signature,
       verificationKeys,
     );
+    if (!signatureResult.valid) return signatureResult;
+
+    const expectedHash = Array.from(
+      sha256(new TextEncoder().encode(canonical)),
+    )
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
+    const expectedCode = CODE_PREFIX + expectedHash.slice(0, CODE_HEX_LENGTH);
+    if (this._hash !== expectedHash || this._v_code !== expectedCode) {
+      return {
+        ...signatureResult,
+        valid: false,
+        reason: "SLink hash or verification code does not match its canonical URL.",
+      };
+    }
+
+    return signatureResult;
   }
 
   // ── Status mutation ───────────────────────────────────────────────────────
@@ -596,6 +642,18 @@ export class MajikSLink {
    * Should be called by your server route after a positive scrape result.
    */
   markVerified(): this {
+    if (this._claim_type === "reference") {
+      throw new MajikSLinkValidationError(
+        "Reference claims cannot be marked verified because they have no independent verification method.",
+      );
+    }
+    const verification = this.verify();
+    if (!verification.valid) {
+      throw new MajikSLinkValidationError(
+        "Cannot mark an SLink verified until its signature and canonical hash are valid.",
+        verification.reason,
+      );
+    }
     this.#status = "verified";
     this.#verifiedAtMs = Date.now();
     return this;
@@ -605,6 +663,11 @@ export class MajikSLink {
    * Record a failed scrape (challenge not found on page).
    */
   markFailed(): this {
+    if (this._claim_type === "reference") {
+      throw new MajikSLinkValidationError(
+        "Reference claims do not have an independent challenge to fail.",
+      );
+    }
     this.#status = "failed";
     return this;
   }
@@ -621,6 +684,11 @@ export class MajikSLink {
    * Mark the SLink as pending verification (scrape in progress).
    */
   markPending(): this {
+    if (this._claim_type === "reference") {
+      throw new MajikSLinkValidationError(
+        "Reference claims do not have an independent verification process.",
+      );
+    }
     this.#status = "pending";
     return this;
   }
@@ -637,7 +705,7 @@ export class MajikSLink {
 
   /**
    * Returns true if two SLink instances (or a raw URL + this SLink) refer
-   * to the same normalised resource — i.e. they share the same hash.
+   * to the same normalised domain/subdomain/path canonical resource.
    *
    * Returns null if the comparison URL cannot be parsed (indicates invalid URL).
    *
@@ -665,7 +733,19 @@ export class MajikSLink {
       );
       return canonical === thisCanonical;
     }
-    return this._hash === other._hash;
+    const otherCanonical = buildCanonical(
+      other._subdomain,
+      other._sld,
+      other._tld,
+      other._path,
+    );
+    const thisCanonical = buildCanonical(
+      this._subdomain,
+      this._sld,
+      this._tld,
+      this._path,
+    );
+    return thisCanonical === otherCanonical;
   }
 
   // ── Serialisation ─────────────────────────────────────────────────────────
@@ -734,7 +814,7 @@ export class MajikSLink {
         verified_at: verifiedAt,
         signature,
         timestamp,
-      });
+      }, CONSTRUCTOR_TOKEN);
     } catch (err) {
       if (err instanceof MajikSLinkError) throw err;
       throw new MajikSLinkSerializationError(

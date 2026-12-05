@@ -78,6 +78,11 @@ export function assertValidHttpUrl(value: string): void {
         `URL must use http or https. Got: "${u.protocol}"`,
       );
     }
+    if (u.username.length > 0 || u.password.length > 0) {
+      throw new MajikSLinkValidationError(
+        "URL must not contain embedded username or password credentials.",
+      );
+    }
   } catch (err) {
     if (err instanceof MajikSLinkValidationError) throw err;
     throw new MajikSLinkValidationError(`Invalid URL: "${value}"`, err);

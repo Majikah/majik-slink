@@ -147,6 +147,46 @@ describe("SLink hostile-input and serialization hardening", () => {
       );
     });
 
+    it("rejects ownership records with no method and impossible verified states", () => {
+      const ownershipWithoutMethod = {
+        ...slink.toJSON(),
+        verification_method: null,
+      };
+      expect(() => MajikSLink.fromJSON(ownershipWithoutMethod)).toThrow(
+        MajikSLinkSerializationError,
+      );
+
+      const verifiedWithoutTimestamp = {
+        ...slink.toJSON(),
+        status: "verified",
+        verified_at: null,
+      };
+      expect(() => MajikSLink.fromJSON(verifiedWithoutTimestamp)).toThrow(
+        MajikSLinkSerializationError,
+      );
+
+      const reference = {
+        ...slink.toJSON(),
+        claim_type: "reference",
+        verification_method: null,
+        status: "verified",
+        verified_at: "2026-12-02T00:00:00.000Z",
+      };
+      expect(() => MajikSLink.fromJSON(reference)).toThrow(
+        MajikSLinkSerializationError,
+      );
+
+      const pendingReference = {
+        ...slink.toJSON(),
+        claim_type: "reference",
+        verification_method: null,
+        status: "pending",
+      };
+      expect(() => MajikSLink.fromJSON(pendingReference)).toThrow(
+        MajikSLinkSerializationError,
+      );
+    });
+
     it("rejects unsupported versions, invalid enums, and mismatched URL metadata", () => {
       const unsupported = { ...slink.toJSON(), version: 99 };
       expect(() => MajikSLink.fromJSON(unsupported)).toThrow(
@@ -225,6 +265,26 @@ describe("SLink hostile-input and serialization hardening", () => {
       );
     });
 
+    it("checks stored hash and verification code when verifying a full JSON record", () => {
+      const tampered = slink.toJSON();
+      const replacementHash = "0".repeat(64);
+      const forged = {
+        ...tampered,
+        hash: replacementHash,
+        v_code: "majik-slink:" + replacementHash.slice(0, 32),
+      };
+      const restored = MajikSLink.fromJSON(forged);
+      expect(restored.verify().valid).toBe(false);
+      expect(MajikSLink.verifySignature(forged).valid).toBe(false);
+      expect(() => restored.markVerified()).toThrow(/signature and canonical hash/i);
+    });
+
+    it("prevents runtime callers from bypassing the validated factory constructor", () => {
+      expect(() => new (MajikSLink as any)({})).toThrow(
+        /validated factory methods/i,
+      );
+    });
+
     it("rejects oversized object graphs and object-key floods before expensive reconstruction", () => {
       const oversized = {
         ...slink.toJSON(),
@@ -270,6 +330,45 @@ describe("SLink hostile-input and serialization hardening", () => {
       await expect(
         MajikSLink.create(longUrl, key, "slink-security-user", "slink-security-muid"),
       ).rejects.toThrow(/maximum|characters/i);
+
+      await expect(
+        MajikSLink.create(
+          "https://example.com/false-verified-status",
+          key,
+          "slink-security-user",
+          "slink-security-muid",
+          { status: "verified" as any },
+        ),
+      ).rejects.toThrow(/unverified or pending/i);
+
+      await expect(
+        MajikSLink.create(
+          "https://user:password@example.com/credentials",
+          key,
+          "slink-security-user",
+          "slink-security-muid",
+        ),
+      ).rejects.toThrow(/credentials/i);
+
+      const reference = await MajikSLink.create(
+        "https://example.com/reference-only",
+        key,
+        "slink-security-user",
+        "slink-security-muid",
+        { claimType: "reference" },
+      );
+      expect(() => reference.markVerified()).toThrow(/reference claims cannot/i);
+      expect(() => reference.markPending()).toThrow(/reference claims do not have/i);
+      expect(() => reference.markFailed()).toThrow(/reference claims do not have/i);
+      await expect(
+        MajikSLink.create(
+          "https://example.com/reference-pending",
+          key,
+          "slink-security-user",
+          "slink-security-muid",
+          { claimType: "reference", status: "pending" },
+        ),
+      ).rejects.toThrow(/reference claims cannot be initialized as pending/i);
 
       await expect(
         MajikSLink.create(
@@ -400,6 +499,16 @@ describe("SLink hostile-input and serialization hardening", () => {
 
   describe("binary parser and malformed-input handling", () => {
     it("accepts Blob, FileLike Uint8Array views, and ArrayBuffer inputs", async () => {
+      const overriddenBlob = new Blob([artifactBytes], { type: CONTENT_TYPE });
+      Object.defineProperty(overriddenBlob, "arrayBuffer", {
+        configurable: true,
+        value: async () => {
+          throw new Error("untrusted Blob method override must not execute");
+        },
+      });
+      const nativeBlobRestored = await MajikSLink.fromBundle(compact, overriddenBlob);
+      expect(nativeBlobRestored.id).toBe(slink.id);
+
       const blobRestored = await MajikSLink.fromBundle(compact, bundle.mjksig);
       expect(blobRestored.verify().valid).toBe(true);
 

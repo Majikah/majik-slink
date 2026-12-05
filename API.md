@@ -25,7 +25,7 @@ A change to the database projection or artifact storage layout does not, by itse
 - `hash`: lowercase 64-character SHA-256 hex digest
 - `v_code`: `majik-slink:` plus the first 32 hash characters
 - `source`, `claim_type`, `verification_method`, `status`: validated enum fields
-- `timestamp`, `verified_at`: canonical ISO-8601 UTC strings; `verified_at` may be null
+- `timestamp`, `verified_at`: canonical ISO-8601 UTC strings; `verified_at` records the most recent successful verification and may be null
 - `signature`: full `MajikSignatureJSON`, with content type `majik-slink/url` and timestamp equal to the SLink timestamp
 
 Full records reject unknown and missing root fields.
@@ -90,7 +90,7 @@ The SLink-specific limits are exported from the package entry point:
 | `MAX_SLINK_JSON_DEPTH` | 16 |
 | `MAX_SLINK_JSON_NODES` | 2,048 |
 
-The URL ceiling applies before URL parsing. The JSON ceiling applies to object ingress, JSON transport, and serialization. Base64 encoded length is bounded before decoding. The artifact ceiling is checked before Blob reads or binary parser invocation.
+The URL ceiling applies before URL parsing. URLs containing embedded username/password credentials are rejected. The JSON ceiling applies to object ingress, JSON transport, and serialization. Base64 encoded length is bounded before decoding. The artifact ceiling is checked before Blob reads or binary parser invocation.
 
 ## Hostile-input policy
 
@@ -118,7 +118,8 @@ These checks reduce parser and resource-exhaustion attack surface. They do not g
 ## Defensive-copy and mutability contract
 
 - The public SLink instance is frozen.
-- SLink status changes are performed only through the explicit `markPending()`, `markVerified()`, `markFailed()`, and `markSignatureInvalid()` methods.
+- SLink status changes are performed only through the explicit `markPending()`, `markVerified()`, `markFailed()`, and `markSignatureInvalid()` methods. `create()` can only initialize as `unverified` or `pending`; `markVerified()` refuses reference claims and requires a valid signature plus matching hash/code. Reference claims cannot enter pending or failed challenge states.
+- A verified record must have a non-null `verified_at`; reference claims cannot have verified status.
 - `timestamp` and `verifiedAt` return new Date instances.
 - `signature` returns an independent MajikSignature instance.
 - `signatureJSON`, `toJSON()`, and `toCompact()` return detached data snapshots.
@@ -131,6 +132,8 @@ A successful `fromBundle()` establishes that:
 2. It contains exactly one SLink URL signature.
 3. The signature verifies against its embedded public keys over the SLink canonical URL.
 4. The compact hash and verification code match that canonical URL.
+
+The v1 canonical payload intentionally covers registered domain, subdomain, and path only. Scheme, port, query string, and fragment are not signed. Consequently, two URLs that differ only in those components produce the same SLink digest. The original `url` field retains the input URL, but embedded username/password credentials are rejected. Do not use unsigned scheme, port, query, or fragment metadata as a trusted fetch target. This matters for routes such as YouTube `/watch?v=...`, where video identity exists in the query string. Use this v1 format for the page/domain-path identity it actually signs, not as proof of a unique query-identified resource.
 
 This is not proof that the embedded keys belong to the claimed MUID. The SLink signature authenticates the canonical URL payload and its signed timestamp; fields such as id, user_id, muid, source, claim_type, verification_method, status, and verified_at are application/database metadata and are not bound by that URL signature. Protect these fields with server-side authorization and database policies. In particular, never treat a client-supplied status of verified as proof that an ownership challenge was completed.
 
