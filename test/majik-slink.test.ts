@@ -75,6 +75,22 @@ describe("MajikSLink Class Unit Tests", () => {
       expect(slink.signatureJSON.signerMlDsaPublicKey).toBeDefined();
     });
 
+    it("accepts URL objects and stores a normalized detached URL without mutating the caller", async () => {
+      const input = new URL("HTTPS://WWW.YOUTUBE.COM:443/watch/?v=abc123#fragment");
+      const originalHref = input.href;
+      const slink = await MajikSLink.create(
+        input,
+        keyA,
+        dummyUserId,
+        dummyMuid,
+      );
+
+      expect(slink.url).toBe("https://www.youtube.com/watch/?v=abc123#fragment");
+      expect(slink.path).toBe("/watch");
+      expect(slink.verify().valid).toBe(true);
+      expect(input.href).toBe(originalHref);
+    });
+
     it("keeps cleanUrl query-free while signing all query parameters by default", async () => {
       const noisyUrl =
         "https://github.com/majikah/repo/?utm_source=test&ref=123#readme";

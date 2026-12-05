@@ -4,6 +4,11 @@ All notable changes to Majik SLink are documented here.
 
 ## [Unreleased]
 
+### Developer experience
+
+- Add a dedicated `@majikah/majik-slink/utils` package subpath for URL conversion, normalization, query filtering, eligibility checks, and complete URL metadata parsing.
+- Accept WHATWG `URL` instances alongside strings in `MajikSLink.create()`, `generateChallenge()`, and `isSameResource()`; copy and normalize inputs without mutating caller-owned URL objects.
+
 ### Security and serialization
 
 - Make the internal constructor runtime-gated so JavaScript callers cannot bypass validated factories.

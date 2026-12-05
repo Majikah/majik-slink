@@ -7,6 +7,7 @@ import {
   SLinkQueryParamsPolicy,
   SLinkSource,
   SLinkVerificationMethod,
+  SLinkUrlInput,
   UrlInfo,
 } from "./types.js";
 import {
@@ -69,8 +70,36 @@ export function assertNonEmptyString(
   }
 }
 
-export function assertValidHttpUrl(value: string): void {
-  if (typeof value !== "string" || value.length === 0 || value.length > MAX_SLINK_URL_CHARS) {
+function getUrlInputValue(input: SLinkUrlInput): string {
+  if (typeof input === "string") return input;
+  if (input instanceof URL) return input.href;
+  throw new MajikSLinkValidationError("URL must be provided as a string or URL instance.");
+}
+
+/**
+ * Parse an absolute URL string or copy a URL instance.
+ * This is the shared WHATWG URL conversion used by the public utility layer
+ * and SLink-specific normalization.
+ */
+export function toURL(input: SLinkUrlInput): URL {
+  const value = getUrlInputValue(input);
+  try {
+    return new URL(value);
+  } catch (err) {
+    throw new MajikSLinkValidationError(
+      "URL input must be an absolute, valid URL.",
+      err,
+    );
+  }
+}
+
+/**
+ * Parse and validate one detached URL instance for SLink use. The URL is
+ * created exactly once, then reused for normalization and metadata parsing.
+ */
+function normalizeSLinkUrlObject(rawUrl: SLinkUrlInput): URL {
+  const value = getUrlInputValue(rawUrl);
+  if (value.length === 0 || value.length > MAX_SLINK_URL_CHARS) {
     throw new MajikSLinkValidationError(
       `URL must be a non-empty string no longer than ${MAX_SLINK_URL_CHARS} characters.`,
     );
@@ -78,22 +107,29 @@ export function assertValidHttpUrl(value: string): void {
   if (/[\x00-\x1f\x7f]/.test(value)) {
     throw new MajikSLinkValidationError("URL must not contain control characters.");
   }
-  try {
-    const u = new URL(value);
-    if (u.protocol !== "http:" && u.protocol !== "https:") {
-      throw new MajikSLinkValidationError(
-        `URL must use http or https. Got: "${u.protocol}"`,
-      );
-    }
-    if (u.username.length > 0 || u.password.length > 0) {
-      throw new MajikSLinkValidationError(
-        "URL must not contain embedded username or password credentials.",
-      );
-    }
-  } catch (err) {
-    if (err instanceof MajikSLinkValidationError) throw err;
-    throw new MajikSLinkValidationError(`Invalid URL: "${value}"`, err);
+
+  const parsedUrl = toURL(value);
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    throw new MajikSLinkValidationError(
+      `URL must use http or https. Got: "${parsedUrl.protocol}"`,
+    );
   }
+  if (parsedUrl.username.length > 0 || parsedUrl.password.length > 0) {
+    throw new MajikSLinkValidationError(
+      "URL must not contain embedded username or password credentials.",
+    );
+  }
+  if (parsedUrl.href.length > MAX_SLINK_URL_CHARS) {
+    throw new MajikSLinkValidationError(
+      `URL must be a non-empty string no longer than ${MAX_SLINK_URL_CHARS} characters.`,
+    );
+  }
+  return parsedUrl;
+}
+
+/** Retained as a low-level assertion for internal callers. */
+export function assertValidHttpUrl(value: string): void {
+  normalizeSLinkUrlObject(value);
 }
 
 export function assertMajikKey(key: unknown): asserts key is MajikKey {
@@ -121,6 +157,15 @@ export function assertUnlockedKey(key: MajikKey): void {
 }
 
 // ─── URL normalisation ────────────────────────────────────────────────────────
+
+/**
+ * Convert a string or URL instance into an absolute URL string that has passed
+ * the SLink HTTP(S), credential, and size checks. URL instances are copied via
+ * href so the caller's mutable object is never retained or modified.
+ */
+export function normalizeSLinkUrlInput(rawUrl: SLinkUrlInput): string {
+  return normalizeSLinkUrlObject(rawUrl).href;
+}
 
 /**
  * Normalize an untrusted query-parameter policy into its canonical persisted
@@ -171,54 +216,70 @@ export function normalizeQueryParamsPolicy(
 }
 
 /**
- * Parse and normalize a URL into its constituent parts. Query entries are
- * decoded using URLSearchParams while preserving occurrence order and
- * duplicate names. Fragments and credentials are not retained.
- *
- * Returns null when the URL cannot be resolved to a valid PSL domain.
+ * Parse and normalize a SLink URL once, returning both its canonical href and
+ * structured metadata. URL validation errors are preserved; a URL without a
+ * registered public-suffix domain returns urlInfo=null.
  */
-export function parseUrlInfo(rawUrl: string): UrlInfo | null {
+export interface ParsedSLinkUrl {
+  normalizedUrl: string;
+  /** Detached, normalized URL instance used to derive urlInfo. */
+  url: URL;
+  urlInfo: UrlInfo | null;
+}
+
+export function parseSLinkUrl(rawUrl: SLinkUrlInput): ParsedSLinkUrl {
+  const parsedUrl = normalizeSLinkUrlObject(rawUrl);
+  const normalizedUrl = parsedUrl.href;
+  const hostnameStr = parsedUrl.hostname;
+
+  const pslResult = psl.parse(hostnameStr);
+  if ("error" in pslResult && pslResult.error) {
+    return { normalizedUrl, url: parsedUrl, urlInfo: null };
+  }
+
+  const parsed = pslResult as psl.ParsedDomain;
+  if (!parsed.domain) return { normalizedUrl, url: parsedUrl, urlInfo: null };
+
+  const sld = parsed.sld ?? hostnameStr;
+  const tld = parsed.tld ?? "";
+  const subdomain = parsed.subdomain ?? null;
+  const domain = parsed.domain;
+
+  // Normalize path: strip trailing slash unless it is the root.
+  let path = parsedUrl.pathname;
+  if (path !== "/" && path.endsWith("/")) {
+    path = path.slice(0, -1);
+  }
+  if (!path) path = "/";
+
+  const cleanUrl = `${parsedUrl.protocol}//${hostnameStr}${path}`;
+  const queryEntries = Array.from(parsedUrl.searchParams.entries());
+
+  // The default preview canonicalization includes all query parameters.
+  const canonical = buildCanonical(
+    subdomain,
+    sld,
+    tld,
+    path,
+    { mode: "all" },
+    queryEntries,
+  );
+
+  return {
+    normalizedUrl,
+    url: parsedUrl,
+    urlInfo: { domain, sld, tld, subdomain, path, cleanUrl, queryEntries, canonical },
+  };
+}
+
+/**
+ * Parse URL metadata, returning null for malformed, ineligible, or
+ * unregistered-domain inputs. Use parseSLinkUrl when the normalized href is
+ * also needed so validation and PSL parsing only happen once.
+ */
+export function parseUrlInfo(rawUrl: SLinkUrlInput): UrlInfo | null {
   try {
-    assertValidHttpUrl(rawUrl);
-
-    const parsedUrl = new URL(rawUrl);
-    const hostnameStr = parsedUrl.hostname;
-
-    const pslResult = psl.parse(hostnameStr);
-
-    // psl.parse returns a ParsedDomain | { error } union
-    if ("error" in pslResult && pslResult.error) return null;
-
-    const parsed = pslResult as psl.ParsedDomain;
-
-    if (!parsed.domain) return null;
-
-    const sld = parsed.sld ?? hostnameStr;
-    const tld = parsed.tld ?? "";
-    const subdomain = parsed.subdomain ?? null;
-    const domain = parsed.domain; // e.g. "youtube.com"
-
-    // Normalise path: strip trailing slash unless it is the root
-    let path = parsedUrl.pathname;
-    if (path !== "/" && path.endsWith("/")) {
-      path = path.slice(0, -1);
-    }
-    if (!path) path = "/";
-
-    const cleanUrl = `${parsedUrl.protocol}//${hostnameStr}${path}`;
-    const queryEntries = Array.from(parsedUrl.searchParams.entries());
-
-    // The default preview canonicalization includes all query parameters.
-    const canonical = buildCanonical(
-      subdomain,
-      sld,
-      tld,
-      path,
-      { mode: "all" },
-      queryEntries,
-    );
-
-    return { domain, sld, tld, subdomain, path, cleanUrl, queryEntries, canonical };
+    return parseSLinkUrl(rawUrl).urlInfo;
   } catch {
     return null;
   }
