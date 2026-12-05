@@ -17,6 +17,7 @@ import {
   normalizeQueryParamsPolicy,
   normalizeSLinkUrlInput,
   parseSLinkUrl,
+  toURL,
   parseUrlInfo,
 } from "./core/utils.js";
 import type { SLinkUrlInput, UrlInfo } from "./core/types.js";
@@ -26,27 +27,6 @@ export type UrlQueryParamFilterOptions =
   | { mode: "include"; keys: readonly string[] }
   | { mode: "exclude"; keys: readonly string[] };
 
-/**
- * Parse an absolute URL string or copy an existing URL instance.
- *
- * This helper performs WHATWG URL parsing. Use normalizeSLinkUrl() when the
- * stronger SLink-specific HTTP(S), credential, size, and domain rules apply.
- */
-export function toURL(input: SLinkUrlInput): URL {
-  const raw = typeof input === "string"
-    ? input
-    : input instanceof URL
-      ? input.href
-      : null;
-  if (raw === null) {
-    throw new MajikSLinkValidationError("URL input must be a string or URL instance.");
-  }
-  try {
-    return new URL(raw);
-  } catch (err) {
-    throw new MajikSLinkValidationError("URL input must be an absolute, valid URL.", err);
-  }
-}
 
 /**
  * Return a detached URL object normalized and validated for SLink use.
@@ -60,7 +40,7 @@ export function normalizeSLinkUrl(input: SLinkUrlInput): URL {
       "URL is not eligible for SLink: it must resolve to a registered public-suffix domain.",
     );
   }
-  return new URL(parsed.normalizedUrl);
+  return parsed.url;
 }
 
 /**
@@ -147,5 +127,6 @@ export {
   normalizeQueryParamsPolicy,
   normalizeSLinkUrlInput,
   parseUrlInfo,
+  toURL,
 };
 export type { SLinkUrlInput, UrlInfo };
