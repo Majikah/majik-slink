@@ -135,8 +135,10 @@ export function normalizeQueryParamsPolicy(
     assertExactKeys(policy, ["mode"], "SLink queryParams policy");
     return Object.freeze({ mode: policy.mode });
   }
-  if (policy.mode !== "allowlist") {
-    throw new TypeError('queryParams.mode must be "all", "allowlist", or "none"');
+  if (policy.mode !== "allowlist" && policy.mode !== "exclude") {
+    throw new TypeError(
+      'queryParams.mode must be "all", "allowlist", "exclude", or "none"',
+    );
   }
 
   assertExactKeys(policy, ["mode", "keys"], "SLink queryParams policy");
@@ -163,9 +165,9 @@ export function normalizeQueryParamsPolicy(
 
   const normalizedKeys = Array.from(new Set(keys)).sort();
   return Object.freeze({
-    mode: "allowlist",
+    mode: policy.mode,
     keys: Object.freeze(normalizedKeys),
-  });
+  }) as SLinkQueryParamsPolicy;
 }
 
 /**
@@ -235,15 +237,19 @@ export function buildCanonical(
   queryEntries: readonly [string, string][] = [],
 ): string {
   const policy = normalizeQueryParamsPolicy(queryParams);
-  const allowlisted = policy.mode === "allowlist"
-    ? new Set(policy.keys)
-    : null;
+  const policyKeys =
+    policy.mode === "allowlist" || policy.mode === "exclude"
+      ? new Set(policy.keys)
+      : null;
   const selectedEntries = policy.mode === "none"
     ? []
     : queryEntries
-        .filter(([key]) =>
-          policy.mode === "all" || (allowlisted !== null && allowlisted.has(key)),
-        )
+        .filter(([key]) => {
+          if (policy.mode === "all") return true;
+          if (policy.mode === "allowlist") return policyKeys!.has(key);
+          if (policy.mode === "exclude") return !policyKeys!.has(key);
+          return false;
+        })
         .map(([key, value]) => [key, value] as [string, string]);
 
   // JSON encoding makes the policy, selected values, and URL parts
