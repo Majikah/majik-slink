@@ -77,7 +77,7 @@ describe("SLink hostile-input and serialization hardening", () => {
       );
     });
 
-    it("rejects unknown, missing, compact-only, and signature-injected fields", () => {
+    it("rejects unknown, missing, compact-only, and signature-injected fields", async () => {
       const extra = { ...slink.toJSON(), unexpected: true };
       expect(() => MajikSLink.fromJSON(extra)).toThrow(MajikSLinkSerializationError);
 
@@ -91,11 +91,11 @@ describe("SLink hostile-input and serialization hardening", () => {
         ...compact,
         signature: slink.signatureJSON,
       };
-      expect(MajikSLink.fromBundle(compactWithSignature as any, artifactBytes))
+      await expect(MajikSLink.fromBundle(compactWithSignature as any, artifactBytes))
         .rejects.toThrow(MajikSLinkSerializationError);
 
       const fullAsCompact = { ...slink.toJSON() };
-      expect(MajikSLink.fromBundle(fullAsCompact as any, artifactBytes))
+      await expect(MajikSLink.fromBundle(fullAsCompact as any, artifactBytes))
         .rejects.toThrow(MajikSLinkSerializationError);
     });
 
@@ -225,12 +225,26 @@ describe("SLink hostile-input and serialization hardening", () => {
       );
     });
 
-    it("rejects oversized object graphs before expensive reconstruction", () => {
+    it("rejects oversized object graphs and object-key floods before expensive reconstruction", () => {
       const oversized = {
         ...slink.toJSON(),
         id: "x".repeat(MAX_SLINK_JSON_BYTES + 1),
       };
       expect(() => MajikSLink.fromJSON(oversized)).toThrow(
+        MajikSLinkSerializationError,
+      );
+
+      const keyFlood = slink.toJSON() as any;
+      for (let index = 0; index < 2_100; index++) {
+        keyFlood["attackerField" + index] = index;
+      }
+      expect(() => MajikSLink.fromJSON(keyFlood)).toThrow(
+        MajikSLinkSerializationError,
+      );
+
+      const nonFinite = slink.toJSON() as any;
+      nonFinite.signature.attackerNumber = Number.POSITIVE_INFINITY;
+      expect(() => MajikSLink.fromJSON(nonFinite)).toThrow(
         MajikSLinkSerializationError,
       );
     });

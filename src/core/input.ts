@@ -70,6 +70,9 @@ export function readPlainDataObject(
   const object = input as object;
   assertPlainPrototype(object, path);
   const keys = Reflect.ownKeys(object);
+  if (keys.length > 20) {
+    throw new TypeError(path + " exceeds the maximum number of root properties");
+  }
   if (keys.some((key) => typeof key === "symbol")) {
     throw new TypeError(path + " must not contain symbol properties");
   }
@@ -173,8 +176,8 @@ export function cloneSafeJsonObject(
         if (Object.getPrototypeOf(value) !== Array.prototype) {
           throw new TypeError(itemPath + " must use the standard Array prototype");
         }
-        if (value.length > MAX_SLINK_JSON_NODES) {
-          throw new TypeError(itemPath + " exceeds the maximum array length");
+        if (value.length > MAX_SLINK_JSON_NODES - nodes) {
+          throw new TypeError(itemPath + " exceeds the maximum supported node count");
         }
 
         const keys = Reflect.ownKeys(value);
@@ -212,11 +215,14 @@ export function cloneSafeJsonObject(
 
       assertPlainPrototype(object, itemPath);
       const keys = Reflect.ownKeys(object);
+      if (keys.length > MAX_SLINK_JSON_NODES - nodes) {
+        throw new TypeError(path + " exceeds the maximum supported node count");
+      }
       if (keys.some((key) => typeof key === "symbol")) {
         throw new TypeError(itemPath + " must not contain symbol properties");
       }
 
-      addBytes(2, itemPath);
+      addBytes(2 + Math.max(0, keys.length - 1), itemPath);
       const copy: Record<string, unknown> = {};
       for (const rawKey of keys) {
         const key = rawKey as string;

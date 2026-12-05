@@ -115,6 +115,12 @@ function validateSLinkMetadataRecord(
     record.verification_method !== "page_content") {
     throw new TypeError('verification_method must be "dns_txt", "page_content", or null');
   }
+  if (
+    (record.claim_type === "reference" && record.verification_method !== null) ||
+    (record.claim_type === "attribution" && record.verification_method !== "page_content")
+  ) {
+    throw new TypeError("verification_method is incompatible with claim_type");
+  }
   if (typeof record.status !== "string" || !SLINK_STATUSES.has(record.status)) {
     throw new TypeError("status is not a supported SLink verification status");
   }
