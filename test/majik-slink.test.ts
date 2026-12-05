@@ -339,10 +339,10 @@ describe("MajikSLink Class Unit Tests", () => {
       expect(hydrated.verify().valid).toBe(true);
     });
 
-    it("should throw a Validation Error when deserializing malformed JSON missing required fields", () => {
+    it("should reject malformed JSON missing required fields", () => {
       const badJson = { version: 1, id: "incomplete" };
       expect(() => MajikSLink.fromJSON(badJson)).toThrow(
-        MajikSLinkValidationError,
+        MajikSLinkSerializationError,
       );
     });
 

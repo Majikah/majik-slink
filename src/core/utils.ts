@@ -8,7 +8,7 @@ import {
   SLinkVerificationMethod,
   UrlInfo,
 } from "./types.js";
-import { CANONICAL_PREFIX } from "./constants.js";
+import { CANONICAL_PREFIX, MAX_SLINK_URL_CHARS } from "./constants.js";
 import psl from "psl";
 
 export async function sha256Hex(input: string): Promise<string> {
@@ -63,6 +63,14 @@ export function assertNonEmptyString(
 }
 
 export function assertValidHttpUrl(value: string): void {
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_SLINK_URL_CHARS) {
+    throw new MajikSLinkValidationError(
+      `URL must be a non-empty string no longer than ${MAX_SLINK_URL_CHARS} characters.`,
+    );
+  }
+  if (/[\x00-\x1f\x7f]/.test(value)) {
+    throw new MajikSLinkValidationError("URL must not contain control characters.");
+  }
   try {
     const u = new URL(value);
     if (u.protocol !== "http:" && u.protocol !== "https:") {

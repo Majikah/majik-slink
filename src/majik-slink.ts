@@ -29,10 +29,15 @@ import {
   MajikSLinkValidationError,
 } from "./core/errors.js";
 import {
-  CODE_HEX_LENGTH,
-  CODE_PREFIX,
-  SLINK_VERSION,
+  CODE_HEX_LENGTH, CODE_PREFIX, SLINK_VERSION,
+  MAX_SLINK_IDENTIFIER_CHARS, MAX_SLINK_JSON_BYTES,
+  MAX_SLINK_JSON_BASE64_CHARS, MAX_SLINK_MJKSIG_BYTES,
+  MAX_SLINK_URL_CHARS,
 } from "./core/constants.js";
+import {
+  assertExactKeys, cloneSafeJsonObject, copyBoundedSLinkArtifact,
+  decodeCanonicalBase64JsonObject, encodeCanonicalBase64, readPlainDataObject,
+} from "./core/input.js";
 import {
   assertMajikKey,
   assertNonEmptyString,
@@ -45,6 +50,88 @@ import {
   parseUrlInfo,
   sha256Hex,
 } from "./core/utils.js";
+
+
+const SLINK_JSON_FIELDS = [
+  "version", "id", "user_id", "muid", "domain", "subdomain", "path",
+  "url", "hash", "v_code", "source", "claim_type", "verification_method",
+  "status", "timestamp", "verified_at", "signature",
+] as const;
+const SLINK_COMPACT_FIELDS = SLINK_JSON_FIELDS.filter((field) => field !== "signature");
+const SLINK_BUNDLE_FIELDS = ["version", "compact", "mjksig"] as const;
+const SLINK_SOURCES = new Set(["youtube", "x", "instagram", "tiktok", "github", "website", "other"]);
+const SLINK_STATUSES = new Set(["pending", "unverified", "verified", "failed", "sig_invalid"]);
+
+function assertBoundedSLinkString(
+  value: unknown, field: string, maxLength = MAX_SLINK_IDENTIFIER_CHARS,
+): asserts value is string {
+  if (typeof value !== "string" || value.trim().length === 0 ||
+    value.length > maxLength || /[\x00-\x1f\x7f]/.test(value)) {
+    throw new TypeError(field + " must be a non-empty string of at most " +
+      maxLength + " characters without control characters");
+  }
+}
+function parseCanonicalIsoDate(value: unknown, field: string): Date {
+  assertBoundedSLinkString(value, field, 32);
+  const parsed = new Date(value);
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString() !== value) {
+    throw new TypeError(field + " must be a canonical ISO 8601 UTC timestamp");
+  }
+  return parsed;
+}
+function validateSLinkMetadataRecord(
+  record: Record<string, unknown>, includeSignature: boolean,
+): { timestamp: Date; verifiedAt: Date | null } {
+  assertExactKeys(record, includeSignature ? SLINK_JSON_FIELDS : SLINK_COMPACT_FIELDS,
+    includeSignature ? "MajikSLink JSON" : "MajikSLink compact JSON");
+  if (record.version !== SLINK_VERSION) {
+    throw new TypeError("Unsupported MajikSLink record version: " + String(record.version));
+  }
+  assertBoundedSLinkString(record.id, "id");
+  assertBoundedSLinkString(record.user_id, "user_id");
+  assertBoundedSLinkString(record.muid, "muid");
+  assertBoundedSLinkString(record.domain, "domain", 253);
+  assertBoundedSLinkString(record.path, "path", MAX_SLINK_URL_CHARS);
+  assertBoundedSLinkString(record.url, "url", MAX_SLINK_URL_CHARS);
+  if (record.subdomain !== null && (typeof record.subdomain !== "string" ||
+    record.subdomain.length > 253 || /[\x00-\x1f\x7f]/.test(record.subdomain))) {
+    throw new TypeError("subdomain must be null or a valid bounded string");
+  }
+  if (typeof record.hash !== "string" || !/^[0-9a-f]{64}$/.test(record.hash)) {
+    throw new TypeError("hash must be a 64-character lowercase SHA-256 hex digest");
+  }
+  if (typeof record.v_code !== "string" ||
+    record.v_code !== CODE_PREFIX + record.hash.slice(0, CODE_HEX_LENGTH)) {
+    throw new TypeError("v_code must match the stored SHA-256 hash");
+  }
+  if (typeof record.source !== "string" || !SLINK_SOURCES.has(record.source)) {
+    throw new TypeError("source is not a supported SLink source");
+  }
+  if (record.claim_type !== "ownership" && record.claim_type !== "attribution" &&
+    record.claim_type !== "reference") {
+    throw new TypeError('claim_type must be "ownership", "attribution", or "reference"');
+  }
+  if (record.verification_method !== null && record.verification_method !== "dns_txt" &&
+    record.verification_method !== "page_content") {
+    throw new TypeError('verification_method must be "dns_txt", "page_content", or null');
+  }
+  if (typeof record.status !== "string" || !SLINK_STATUSES.has(record.status)) {
+    throw new TypeError("status is not a supported SLink verification status");
+  }
+  const timestamp = parseCanonicalIsoDate(record.timestamp, "timestamp");
+  const verifiedAt = record.verified_at === null ? null :
+    parseCanonicalIsoDate(record.verified_at, "verified_at");
+  const urlInfo = parseUrlInfo(record.url);
+  if (!urlInfo || urlInfo.domain !== record.domain ||
+    urlInfo.subdomain !== record.subdomain || urlInfo.path !== record.path) {
+    throw new TypeError("The stored URL does not match its domain, subdomain, and path fields");
+  }
+  if (includeSignature && (record.signature === null ||
+    typeof record.signature !== "object" || Array.isArray(record.signature))) {
+    throw new TypeError('"signature" must be a full MajikSignatureJSON object');
+  }
+  return { timestamp, verifiedAt };
+}
 
 // ─── MajikSLink ───────────────────────────────────────────────────────────────
 
@@ -111,14 +198,13 @@ export class MajikSLink {
   private readonly _v_code: string; // "majik-slink:<hash[:32]>"
 
   private readonly _source: SLinkSource;
-  private _status: SLinkVerificationStatus;
-  private _verified_at: Date | null;
+  #status: SLinkVerificationStatus;
+  #verifiedAtMs: number | null;
 
   private readonly _claim_type: SLinkClaimType;
   private readonly _verification_method: SLinkVerificationMethod;
-  private readonly _signature: MajikSignature;
-
-  private readonly _timestamp: Date;
+  #signature: MajikSignature;
+  #timestampMs: number;
 
   // ── Private constructor — use MajikSLink.create() ────────────────────────
 
@@ -143,10 +229,11 @@ export class MajikSLink {
     this._claim_type = data.claim_type ?? "ownership";
     this._verification_method =
       data.verification_method ?? defaultVerificationMethod(this._claim_type);
-    this._status = data.status;
-    this._verified_at = data.verified_at;
-    this._signature = data.signature;
-    this._timestamp = data.timestamp;
+    this.#status = data.status;
+    this.#verifiedAtMs = data.verified_at?.getTime() ?? null;
+    this.#signature = MajikSignature.fromJSON(data.signature.toJSON());
+    this.#timestampMs = Date.prototype.getTime.call(data.timestamp);
+    Object.freeze(this);
   }
   // ── Getters ──────────────────────────────────────────────────────────────
 
@@ -207,10 +294,10 @@ export class MajikSLink {
     return this._source;
   }
   get status(): SLinkVerificationStatus {
-    return this._status;
+    return this.#status;
   }
   get verifiedAt(): Date | null {
-    return this._verified_at;
+    return this.#verifiedAtMs === null ? null : new Date(this.#verifiedAtMs);
   }
 
   /**
@@ -219,12 +306,13 @@ export class MajikSLink {
    * trusting the claimed signer identity.
    */
   get signature(): MajikSignature {
-    return this._signature;
+    return MajikSignature.fromJSON(this.#signature.toJSON());
   }
 
   /** Return a detached JSON snapshot of the complete signature record. */
   get signatureJSON() {
-    return this._signature.toJSON();
+    return cloneSafeJsonObject(this.#signature.toJSON(), "MajikSignature JSON snapshot")
+      as ReturnType<MajikSignature["toJSON"]>;
   }
 
   get claimType(): SLinkClaimType {
@@ -235,12 +323,12 @@ export class MajikSLink {
   }
 
   get timestamp(): Date {
-    return this._timestamp;
+    return new Date(this.#timestampMs);
   }
 
   /** True when a successful scrape + signature verification has been recorded */
   get isVerified(): boolean {
-    return this._status === "verified";
+    return this.#status === "verified";
   }
 
   /** The OTP-display chunks (groups of 4 hex chars from the hash) */
@@ -328,7 +416,46 @@ export class MajikSLink {
       );
     }
 
-    const ts = options?.timestamp ?? new Date();
+    const id = options?.id ?? generateId();
+    assertBoundedSLinkString(id, "id");
+    assertBoundedSLinkString(userId, "userId");
+    assertBoundedSLinkString(muid, "Majik Universal ID");
+
+    const claimType = options?.claimType ?? "ownership";
+    if (claimType !== "ownership" && claimType !== "attribution" && claimType !== "reference") {
+      throw new MajikSLinkValidationError("claimType must be ownership, attribution, or reference.");
+    }
+    const verificationMethod = options?.verificationMethod ?? defaultVerificationMethod(claimType);
+    if (
+      verificationMethod !== null &&
+      verificationMethod !== "dns_txt" &&
+      verificationMethod !== "page_content"
+    ) {
+      throw new MajikSLinkValidationError("verificationMethod must be dns_txt, page_content, or null.");
+    }
+    if (
+      (claimType === "reference" && verificationMethod !== null) ||
+      (claimType === "attribution" && verificationMethod !== "page_content")
+    ) {
+      throw new MajikSLinkValidationError("verificationMethod is incompatible with claimType.");
+    }
+    const status = options?.status ?? "unverified";
+    if (!SLINK_STATUSES.has(status)) {
+      throw new MajikSLinkValidationError("status is not a supported SLink verification status.");
+    }
+
+    let timestampMs: number;
+    try {
+      timestampMs = options?.timestamp === undefined
+        ? Date.now()
+        : Date.prototype.getTime.call(options.timestamp);
+    } catch (err) {
+      throw new MajikSLinkValidationError("timestamp must be a valid Date.", err);
+    }
+    if (!Number.isFinite(timestampMs)) {
+      throw new MajikSLinkValidationError("timestamp must be a valid Date.");
+    }
+    const ts = new Date(timestampMs);
 
     const hash = await sha256Hex(urlInfo.canonical);
     const v_code = `${CODE_PREFIX}${hash.slice(0, CODE_HEX_LENGTH)}`;
@@ -348,7 +475,7 @@ export class MajikSLink {
 
     return new MajikSLink({
       version: SLINK_VERSION,
-      id: options?.id ?? generateId(),
+      id,
       user_id: userId,
       muid,
       domain: urlInfo.domain,
@@ -361,9 +488,9 @@ export class MajikSLink {
       hash,
       v_code,
       source: detectSource(urlInfo.sld),
-      claim_type: options?.claimType ?? "ownership",
-      verification_method: options?.verificationMethod ?? null,
-      status: options?.status ?? "unverified",
+      claim_type: claimType,
+      verification_method: verificationMethod,
+      status,
       verified_at: null,
       signature,
       timestamp: ts,
@@ -439,11 +566,11 @@ export class MajikSLink {
       this._path,
     );
     const verificationKeys =
-      publicKeys ?? this._signature.extractPublicKeys();
+      publicKeys ?? this.#signature.extractPublicKeys();
 
     return MajikSignature.verify(
       canonical,
-      this._signature,
+      this.#signature,
       verificationKeys,
     );
   }
@@ -455,8 +582,8 @@ export class MajikSLink {
    * Should be called by your server route after a positive scrape result.
    */
   markVerified(): this {
-    this._status = "verified";
-    this._verified_at = new Date();
+    this.#status = "verified";
+    this.#verifiedAtMs = Date.now();
     return this;
   }
 
@@ -464,7 +591,7 @@ export class MajikSLink {
    * Record a failed scrape (challenge not found on page).
    */
   markFailed(): this {
-    this._status = "failed";
+    this.#status = "failed";
     return this;
   }
 
@@ -472,7 +599,7 @@ export class MajikSLink {
    * Record that the scrape found the code but the signature did not verify.
    */
   markSignatureInvalid(): this {
-    this._status = "sig_invalid";
+    this.#status = "sig_invalid";
     return this;
   }
 
@@ -480,7 +607,7 @@ export class MajikSLink {
    * Mark the SLink as pending verification (scrape in progress).
    */
   markPending(): this {
-    this._status = "pending";
+    this.#status = "pending";
     return this;
   }
 
@@ -544,10 +671,10 @@ export class MajikSLink {
       source: this._source,
       claim_type: this._claim_type,
       verification_method: this._verification_method,
-      status: this._status,
-      timestamp: this._timestamp.toISOString(),
-      verified_at: this._verified_at?.toISOString() ?? null,
-      signature: this._signature.toJSON(),
+      status: this.#status,
+      timestamp: new Date(this.#timestampMs).toISOString(),
+      verified_at: this.#verifiedAtMs === null ? null : new Date(this.#verifiedAtMs).toISOString(),
+      signature: this.signatureJSON,
     };
   }
 
@@ -560,105 +687,43 @@ export class MajikSLink {
    */
   static fromJSON(raw: unknown): MajikSLink {
     try {
-      const json = raw as MajikSLinkJSON;
-
-      // Required field assertions
-      assertNonEmptyString(json?.id, "id");
-      assertNonEmptyString(json?.user_id, "user_id");
-      assertNonEmptyString(json?.domain, "domain");
-      assertNonEmptyString(json?.path, "path");
-      assertNonEmptyString(json?.url, "url");
-      assertNonEmptyString(json?.hash, "hash");
-      assertNonEmptyString(json?.v_code, "v_code");
-      assertNonEmptyString(json?.source, "source");
-      assertNonEmptyString(json?.claim_type, "claim_type");
-      assertNonEmptyString(json?.status, "status");
-      assertNonEmptyString(json?.timestamp, "timestamp");
-
-      if (json?.version !== SLINK_VERSION) {
-        throw new MajikSLinkSerializationError(
-          `Unsupported MajikSLink record version: ${String(json?.version)}.`,
-        );
+      const json = cloneSafeJsonObject(raw, "MajikSLink JSON", MAX_SLINK_JSON_BYTES);
+      const { timestamp, verifiedAt } = validateSLinkMetadataRecord(json, true);
+      const signature = MajikSignature.fromJSON(json.signature as MajikSLinkJSON["signature"]);
+      const signatureJSON = signature.toJSON();
+      if (signatureJSON.contentType !== "majik-slink/url") {
+        throw new TypeError('The embedded signature contentType must be "majik-slink/url".');
       }
-
-      if (
-        json?.claim_type !== "ownership" &&
-        json?.claim_type !== "attribution" &&
-        json?.claim_type !== "reference"
-      ) {
-        throw new MajikSLinkSerializationError(
-          `"claim_type" must be "ownership", "attribution", or "reference". Got: ${String(json?.claim_type)}`,
-        );
+      if (signatureJSON.timestamp !== json.timestamp) {
+        throw new TypeError("The SLink timestamp must match the signed signature timestamp.");
       }
-
-      // verification_method is nullable by design — check it's a valid
-      // value rather than asserting non-empty.
-      if (
-        json?.verification_method !== null &&
-        json?.verification_method !== "dns_txt" &&
-        json?.verification_method !== "page_content"
-      ) {
-        throw new MajikSLinkSerializationError(
-          `"verification_method" must be "dns_txt", "page_content", or null. Got: ${String(json?.verification_method)}`,
-        );
-      }
-
-      if (!json?.signature || typeof json.signature !== "object") {
-        throw new MajikSLinkSerializationError(
-          '"signature" must be a full MajikSignatureJSON object.',
-        );
-      }
-
-      const signature = MajikSignature.fromJSON(json.signature);
-      if (signature.toJSON().contentType !== "majik-slink/url") {
-        throw new MajikSLinkSerializationError(
-          'The embedded signature contentType must be "majik-slink/url".',
-        );
-      }
-
-      // Re-parse the original URL so public-suffix domains such as co.uk retain
-      // the exact canonical SLD/TLD split. Reject conflicting URL metadata.
-      const urlInfo = parseUrlInfo(json.url);
-      if (
-        !urlInfo ||
-        urlInfo.domain !== json.domain ||
-        urlInfo.subdomain !== (json.subdomain ?? null) ||
-        urlInfo.path !== json.path
-      ) {
-        throw new MajikSLinkSerializationError(
-          "The stored URL does not match its domain, subdomain, and path fields.",
-        );
-      }
-      const { sld, tld, cleanUrl: clean_url } = urlInfo;
-
+      const urlInfo = parseUrlInfo(json.url as string);
+      if (!urlInfo) throw new TypeError("The stored URL could not be parsed.");
       return new MajikSLink({
         version: SLINK_VERSION,
-        id: json.id,
-        user_id: json.user_id,
-        muid: json.muid,
-        domain: json.domain,
-        sld,
-        tld,
-        subdomain: json.subdomain ?? null,
-        path: json.path,
-        url: json.url,
-        clean_url,
-        hash: json.hash,
-        v_code: json.v_code,
+        id: json.id as string,
+        user_id: json.user_id as string,
+        muid: json.muid as string,
+        domain: json.domain as string,
+        sld: urlInfo.sld,
+        tld: urlInfo.tld,
+        subdomain: json.subdomain as string | null,
+        path: json.path as string,
+        url: json.url as string,
+        clean_url: urlInfo.cleanUrl,
+        hash: json.hash as string,
+        v_code: json.v_code as string,
         source: json.source as SLinkSource,
-        claim_type: json.claim_type,
-        verification_method: json.verification_method,
+        claim_type: json.claim_type as SLinkClaimType,
+        verification_method: json.verification_method as SLinkVerificationMethod,
         status: json.status as SLinkVerificationStatus,
-        verified_at: json.verified_at ? new Date(json.verified_at) : null,
+        verified_at: verifiedAt,
         signature,
-        timestamp: new Date(json.timestamp),
+        timestamp,
       });
     } catch (err) {
       if (err instanceof MajikSLinkError) throw err;
-      throw new MajikSLinkSerializationError(
-        "Failed to deserialize MajikSLink from JSON.",
-        err,
-      );
+      throw new MajikSLinkSerializationError("Failed to deserialize MajikSLink from JSON.", err);
     }
   }
 
@@ -678,7 +743,7 @@ export class MajikSLink {
    */
   toBundle(): MajikSLinkBundle {
     const envelope = MajikSignatureEnvelope.empty().withSignature(
-      this._signature.toJSON(),
+      this.#signature.toJSON(),
     );
 
     return {
@@ -708,80 +773,58 @@ export class MajikSLink {
     detachedArtifact?: FileLike,
   ): Promise<MajikSLink> {
     try {
-      const isBundle =
-        typeof compactOrBundle === "object" &&
-        compactOrBundle !== null &&
-        "compact" in compactOrBundle;
-
-      if (
-        isBundle &&
-        (compactOrBundle as MajikSLinkBundle).version !== 1
-      ) {
-        throw new MajikSLinkSerializationError(
-          `Unsupported MajikSLink bundle version: ${String((compactOrBundle as MajikSLinkBundle).version)}.`,
-        );
+      const root = readPlainDataObject(compactOrBundle, "MajikSLink compact record or bundle");
+      const isBundle = Object.prototype.hasOwnProperty.call(root, "compact") ||
+        Object.prototype.hasOwnProperty.call(root, "mjksig");
+      let compactInput: unknown;
+      let artifactInput: unknown;
+      if (isBundle) {
+        assertExactKeys(root, SLINK_BUNDLE_FIELDS, "MajikSLink bundle");
+        if (root.version !== 1) {
+          throw new TypeError("Unsupported MajikSLink bundle version: " + String(root.version));
+        }
+        if (detachedArtifact !== undefined) {
+          throw new TypeError("Pass the detached artifact either in the bundle or as the second argument, not both.");
+        }
+        compactInput = root.compact;
+        artifactInput = root.mjksig;
+      } else {
+        compactInput = compactOrBundle;
+        artifactInput = detachedArtifact;
       }
 
-      const compact = isBundle
-        ? (compactOrBundle as MajikSLinkBundle).compact
-        : (compactOrBundle as MajikSLinkCompactJSON);
-      const artifact = isBundle
-        ? (compactOrBundle as MajikSLinkBundle).mjksig
-        : detachedArtifact;
-
-      if (!artifact) {
-        throw new MajikSLinkSerializationError(
-          "A detached MJKSIG artifact is required to reconstruct a MajikSLink.",
-        );
+      const compact = cloneSafeJsonObject(compactInput, "MajikSLink compact JSON", MAX_SLINK_JSON_BYTES);
+      validateSLinkMetadataRecord(compact, false);
+      if (artifactInput === undefined || artifactInput === null) {
+        throw new TypeError("A detached MJKSIG artifact is required to reconstruct a MajikSLink.");
       }
 
-      const envelope = await MajikSignatureEnvelope.fromMJKSIG(artifact);
+      const artifactBytes = await copyBoundedSLinkArtifact(artifactInput, MAX_SLINK_MJKSIG_BYTES);
+      const envelope = await MajikSignatureEnvelope.fromMJKSIG(artifactBytes);
       if (envelope.signatures.length !== 1) {
-        throw new MajikSLinkSerializationError(
-          "A MajikSLink artifact must contain exactly one signature.",
-        );
+        throw new TypeError("A MajikSLink artifact must contain exactly one signature.");
       }
-
       const signature = MajikSignature.fromJSON(envelope.signatures[0]);
       if (signature.toJSON().contentType !== "majik-slink/url") {
-        throw new MajikSLinkSerializationError(
-          'The detached signature contentType must be "majik-slink/url".',
-        );
+        throw new TypeError('The detached signature contentType must be "majik-slink/url".');
       }
 
-      const slink = MajikSLink.fromJSON({
-        ...compact,
-        signature: signature.toJSON(),
-      });
-
+      const slink = MajikSLink.fromJSON({ ...compact, signature: signature.toJSON() });
       const verification = slink.verify();
       if (!verification.valid) {
-        throw new MajikSLinkSerializationError(
-          `The detached signature does not verify against the SLink canonical URL: ${verification.reason ?? "signature verification failed"}.`,
-        );
+        throw new TypeError("The detached signature does not verify against the SLink canonical URL: " +
+          (verification.reason ?? "signature verification failed"));
       }
-
-      const canonical = buildCanonical(
-        slink._subdomain,
-        slink._sld,
-        slink._tld,
-        slink._path,
-      );
+      const canonical = buildCanonical(slink._subdomain, slink._sld, slink._tld, slink._path);
       const expectedHash = await sha256Hex(canonical);
-      const expectedCode = `${CODE_PREFIX}${expectedHash.slice(0, CODE_HEX_LENGTH)}`;
+      const expectedCode = CODE_PREFIX + expectedHash.slice(0, CODE_HEX_LENGTH);
       if (slink._hash !== expectedHash || slink._v_code !== expectedCode) {
-        throw new MajikSLinkSerializationError(
-          "The compact SLink hash or verification code does not match its canonical URL.",
-        );
+        throw new TypeError("The compact SLink hash or verification code does not match its canonical URL.");
       }
-
       return slink;
     } catch (err) {
       if (err instanceof MajikSLinkError) throw err;
-      throw new MajikSLinkSerializationError(
-        "Failed to reconstruct MajikSLink from its detached bundle.",
-        err,
-      );
+      throw new MajikSLinkSerializationError("Failed to reconstruct MajikSLink from its detached bundle.", err);
     }
   }
 
@@ -790,36 +833,33 @@ export class MajikSLink {
    */
   serialize(): string {
     try {
-      const bytes = new TextEncoder().encode(JSON.stringify(this.toJSON()));
-      let binary = "";
-      for (let i = 0; i < bytes.length; i++) {
-        binary += String.fromCharCode(bytes[i]);
+      const json = JSON.stringify(this.toJSON());
+      const bytes = new TextEncoder().encode(json);
+      if (bytes.byteLength > MAX_SLINK_JSON_BYTES) {
+        throw new TypeError("Serialized MajikSLink exceeds the maximum supported size of " +
+          MAX_SLINK_JSON_BYTES + " bytes.");
       }
-      return btoa(binary);
+      return encodeCanonicalBase64(bytes);
     } catch (err) {
-      throw new MajikSLinkSerializationError(
-        "Failed to serialize MajikSLink.",
-        err,
-      );
+      if (err instanceof MajikSLinkSerializationError) throw err;
+      throw new MajikSLinkSerializationError("Failed to serialize MajikSLink.", err);
     }
   }
 
   /**
-   * Deserialize a MajikSLink from a base64 string produced by `serialize()`.
+   * Deserialize a canonical, bounded Base64 transport string produced by
+   * `serialize()`. Non-canonical Base64 and invalid UTF-8 are rejected.
    */
   static deserialize(base64: string): MajikSLink {
     try {
-      assertNonEmptyString(base64, "base64");
-      const binary = atob(base64);
-      const bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-      return MajikSLink.fromJSON(JSON.parse(new TextDecoder().decode(bytes)));
+      if (typeof base64 !== "string" || base64.length > MAX_SLINK_JSON_BASE64_CHARS) {
+        throw new TypeError("MajikSLink Base64 input exceeds the maximum supported encoded size.");
+      }
+      const json = decodeCanonicalBase64JsonObject(base64, "MajikSLink Base64 JSON", MAX_SLINK_JSON_BYTES);
+      return MajikSLink.fromJSON(json);
     } catch (err) {
       if (err instanceof MajikSLinkError) throw err;
-      throw new MajikSLinkSerializationError(
-        "Failed to deserialize MajikSLink from base64.",
-        err,
-      );
+      throw new MajikSLinkSerializationError("Failed to deserialize MajikSLink from base64.", err);
     }
   }
 
@@ -840,10 +880,10 @@ export class MajikSLink {
       `  url:      ${this._clean_url}`,
       `  v_code:   ${this._v_code}`,
       `  claim:    ${this._claim_type} (${this._verification_method ?? "no verification possible"})`,
-      `  status:   ${this._status}`,
+      `  status:   ${this.#status}`,
       `  source:   ${this._source}`,
-      `  signed:   ${this._timestamp.toISOString()}`,
-      `  verified: ${this._verified_at?.toISOString() ?? "—"}`,
+      `  signed:   ${new Date(this.#timestampMs).toISOString()}`,
+      `  verified: ${this.#verifiedAtMs === null ? "—" : new Date(this.#verifiedAtMs).toISOString()}`,
     ].join("\n");
   }
 }

@@ -55,7 +55,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "update": "npm i @majikah/majik-key@latest @majikah/majik-signature@latest",
-    "update:dev": "npm i -D @types/node@latest vitest@latest"
+    "update:dev": "npm i -D @types/node@latest vitest@latest",
+    "test:hardening": "vitest run test/slink-hardening.test.ts",
+    "release:check": "npm run typecheck && npm test && npm run build && npm pack --dry-run"
   },
   "dependencies": {
     "@majikah/majik-key": "^1.1.0",
