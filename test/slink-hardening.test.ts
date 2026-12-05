@@ -139,6 +139,22 @@ describe("SLink hostile-input and serialization hardening", () => {
         /sorted and deduplicated/i,
       );
 
+      const unsortedExcluded = {
+        ...slink.toJSON(),
+        query_params: { mode: "exclude", keys: ["utm_source", "ref"] },
+      };
+      expect(() => MajikSLink.fromJSON(unsortedExcluded)).toThrow(
+        /sorted and deduplicated/i,
+      );
+
+      const duplicateExcluded = {
+        ...slink.toJSON(),
+        query_params: { mode: "exclude", keys: ["ref", "ref"] },
+      };
+      expect(() => MajikSLink.fromJSON(duplicateExcluded)).toThrow(
+        /sorted and deduplicated/i,
+      );
+
       const unknownPolicyField = {
         ...slink.toJSON(),
         query_params: { mode: "none", keys: [] },
@@ -152,6 +168,14 @@ describe("SLink hostile-input and serialization hardening", () => {
         query_params: { mode: "selected", keys: ["v"] },
       };
       expect(() => MajikSLink.fromJSON(invalidMode)).toThrow(
+        MajikSLinkSerializationError,
+      );
+
+      const emptyExcludedKeys = {
+        ...slink.toJSON(),
+        query_params: { mode: "exclude", keys: [] },
+      };
+      expect(() => MajikSLink.fromJSON(emptyExcludedKeys)).toThrow(
         MajikSLinkSerializationError,
       );
 
