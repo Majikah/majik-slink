@@ -239,6 +239,26 @@ SLink has two distinct verification concerns:
 
 Do not treat embedded public keys as proof of real-world identity. The SDK makes offline cryptographic verification possible; the application remains responsible for authenticating the MUID-to-key relationship and the URL-control claim.
 
+---
+
 ## License
 
-Apache-2.0
+[Apache-2.0](LICENSE) — free for personal and commercial use.
+
+---
+
+## Author
+
+Developed by **Josef Elijah Fabian (Zelijah)** | [Majikah Solutions OPC](https://majikah.solutions/about)
+
+**Developer**: [Josef Elijah Fabian](https://github.com/jedlsf)
+**GitHub**: [https://github.com/Majikah](https://github.com/Majikah)
+**Project Repository**: [https://github.com/Majikah/majik-slink](https://github.com/Majikah/majik-slink)
+
+---
+
+## Contact
+
+- **Business Email**: [business@majikah.solutions](mailto:business@majikah.solutions)
+- **Official Website**: [https://www.thezelijah.world](https://www.thezelijah.world)
+- **Majikah Ecosystem**: [https://majikah.solutions](https://majikah.solutions)
