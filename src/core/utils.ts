@@ -234,11 +234,11 @@ export function parseSLinkUrl(rawUrl: SLinkUrlInput): ParsedSLinkUrl {
 
   const pslResult = psl.parse(hostnameStr);
   if ("error" in pslResult && pslResult.error) {
-    return { normalizedUrl, urlInfo: null };
+    return { normalizedUrl, url: parsedUrl, urlInfo: null };
   }
 
   const parsed = pslResult as psl.ParsedDomain;
-  if (!parsed.domain) return { normalizedUrl, urlInfo: null };
+  if (!parsed.domain) return { normalizedUrl, url: parsedUrl, urlInfo: null };
 
   const sld = parsed.sld ?? hostnameStr;
   const tld = parsed.tld ?? "";
