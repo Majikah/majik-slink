@@ -18,7 +18,9 @@ The SDK does not depend on Supabase, Cloudflare, R2, or a particular storage pro
 
 ## Key Features
 
-- Deterministic URL canonicalization: strips query parameters, fragments, credentials, and trailing path slashes before signing.
+- Deterministic URL canonicalization with a signed query policy: include all parameters (default), allowlist selected keys, or exclude query parameters.
+- Query parameter names are matched case-sensitively after URLSearchParams decoding; duplicate selected entries and their original order are preserved.
+- Fragments and embedded credentials are excluded; credential-bearing URLs are rejected.
 - Claim types: `ownership`, `attribution`, and `reference`.
 - Self-contained hybrid signatures: full Ed25519 and ML-DSA-87 public keys are embedded in the signature record.
 - Offline cryptographic verification with embedded public keys.
@@ -51,17 +53,42 @@ const key = await MajikKey.create(
 );
 
 const slink = await MajikSLink.create(
-  "https://github.com/majikah/repo?utm_source=example#readme",
+  "https://www.youtube.com/watch?v=abc123&utm_source=example",
   key,
   "user_abc123",
   "muid_xyz987",
-  { claimType: "ownership" },
+  {
+    claimType: "attribution",
+    queryParams: {
+      mode: "allowlist",
+      keys: ["v"],
+    },
+  },
 );
 
-console.log(slink.cleanUrl);
+console.log(slink.cleanUrl); // https://www.youtube.com/watch
+console.log(slink.queryParams); // { mode: "allowlist", keys: ["v"] }
 console.log(slink.vCode);
 console.log(slink.signature.signerId);
 ```
+
+### Choose which query parameters are signed
+
+The default is `{ mode: "all" }`, so every query parameter is authenticated:
+
+```typescript
+const allParams = await MajikSLink.create(url, key, userId, muid);
+```
+
+Use an allowlist when a subset identifies the resource, such as a YouTube video's `v` parameter:
+
+```typescript
+const video = await MajikSLink.create(url, key, userId, muid, {
+  queryParams: { mode: "allowlist", keys: ["v"] },
+});
+```
+
+Exclude every query value with `{ mode: "none" }`. All three modes are persisted in `query_params` and cryptographically bound to the signature. `generateChallenge(url, policy)` accepts the same optional policy so previews match the eventual SLink.
 
 ### Verify a signature
 
@@ -175,9 +202,10 @@ SLink uses an explicit persistence boundary. The complete signature belongs in t
 
 The full version-2 SLink JSON record contains these fields:
 
-    version, id, user_id, muid, domain, subdomain, path, url, hash,
-    v_code, source, claim_type, verification_method, status,
+    version, id, user_id, muid, domain, subdomain, path, url, query_params,
+    hash, v_code, source, claim_type, verification_method, status,
     timestamp, verified_at, signature
+
 
 The compact record contains the same metadata fields **without** the signature property. The parser rejects missing fields, unknown fields, and a signature injected into compact metadata. The bundle wrapper is independently versioned and has exactly three fields: version (1), compact (MajikSLinkCompactJSON), and mjksig (Blob).
 
@@ -204,7 +232,9 @@ All limits are enforced before expensive cryptographic reconstruction or binary 
 - MajikSLink.fromBundle() validates the compact schema before reading the artifact. It checks the artifact size before reading it, accepts only Blob, File, Uint8Array, or ArrayBuffer, requires exactly one SLink signature, verifies the signature, and recomputes the canonical URL hash and verification code.
 - MajikSLink.deserialize() requires canonical Base64 and valid UTF-8, applies encoded/decoded size ceilings, then validates the full JSON schema.
 - fromJSON() validates record structure and signature shape but does not itself establish signer identity or complete cryptographic trust. Call verify(); when signer identity matters, supply public keys authenticated through MUID. DNS TXT or page-content proof remains a separate application-level check.
-- The v1 canonical payload intentionally covers registered domain, subdomain, and path only. Scheme, port, query string, and fragment are not signed; URLs differing only in those components share a digest. This matters for routes such as YouTube `/watch?v=...`, where video identity is in the query string. Treat SLink as proof of the domain/path identity it actually signs, not as proof of a unique query-identified resource. Embedded username/password URL credentials are rejected.
+- The v1 canonical payload covers registered domain, subdomain, path, the normalized `query_params` policy, and the selected query name/value pairs. The default `{ mode: "all" }` signs every query entry. `{ mode: "allowlist", keys: ["v"] }` signs only matching YouTube video IDs and ignores unlisted tracking or context parameters. `{ mode: "none" }` signs no query values. The policy itself is included in the canonical payload, so changing it invalidates the signature.
+- Query names are matched case-sensitively after WHATWG `URLSearchParams` decoding. Duplicate occurrences of selected keys and their order are retained. Allowlist keys are deduplicated and sorted in the stored policy. No parameter names are automatically treated as tracking noise.
+- Scheme, port, and fragment remain outside the signed payload. Query parameters excluded by the selected policy are also unauthenticated; never use excluded query values as a trusted resource selector or fetch target. Embedded username/password URL credentials are rejected.
 - The signature authenticates the canonical URL payload and its signed timestamp. Fields such as id, user_id, muid, source, claim_type, verification_method, status, and verified_at are application/database metadata and are not bound by that URL signature. Protect them with server-side authorization and database policies; never treat a client-supplied verified status as proof that a challenge was completed.
 - The SDK does not fetch or scrape the target URL. It does not prevent an application from making unsafe network requests with user-provided URLs; applications must apply their own SSRF controls, DNS/IP filtering, redirect policy, and request timeouts if they perform URL retrieval.
 
@@ -212,7 +242,7 @@ All limits are enforced before expensive cryptographic reconstruction or binary 
 
 A MajikSLink instance is frozen. Its status transitions remain available through the explicit markPending(), markVerified(), markFailed(), and markSignatureInvalid() methods. create() only initializes an SLink as unverified or pending; markVerified() requires a valid signature and matching hash/code (and accepts MUID-authenticated public keys), and cannot be used for reference claims. Reference claims also cannot enter pending or failed challenge states. Mutable values are not exposed by reference: timestamp and verifiedAt return new Date objects, signature returns an independent MajikSignature instance, and signatureJSON, toJSON(), and toCompact() return detached snapshots.
 
-The record version (2), bundle wrapper version (1), MJKSIG container version, and canonical signing protocol version are separate contracts. The canonical payload prefix remains majik-slink-v1:; do not change it as part of a storage-only release.
+The record version (2), bundle wrapper version (1), MJKSIG container version, and canonical signing protocol version are separate contracts. Query-parameter policy is part of the existing v1 canonical payload; the signing prefix remains exactly `majik-slink-v1:`.
 
 ## API Overview
 
