@@ -322,6 +322,10 @@ describe("MajikSLink Class Unit Tests", () => {
         .withSignature(slink.signature.toJSON())
         .withSignature(other.signature.toJSON())
         .toMJKSIG();
+      const parsedMulti = await MajikSignatureEnvelope.fromMJKSIG(
+        new Uint8Array(await multiSignature.arrayBuffer()),
+      );
+      expect(parsedMulti.signatures).toHaveLength(2);
 
       await expect(
         MajikSLink.fromBundle(slink.toCompact(), multiSignature),

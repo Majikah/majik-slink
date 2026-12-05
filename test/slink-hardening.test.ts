@@ -487,7 +487,7 @@ describe("SLink hostile-input and serialization hardening", () => {
     it("rejects artifacts with multiple signatures", async () => {
       const other = await MajikSLink.create(
         "https://example.org/security-test",
-        key,
+        keyB,
         "slink-security-user",
         "slink-security-muid",
       );
@@ -495,6 +495,10 @@ describe("SLink hostile-input and serialization hardening", () => {
         .withSignature(slink.signatureJSON)
         .withSignature(other.signatureJSON)
         .toMJKSIG();
+      const parsedMulti = await MajikSignatureEnvelope.fromMJKSIG(
+        new Uint8Array(await multi.arrayBuffer()),
+      );
+      expect(parsedMulti.signatures).toHaveLength(2);
       await expect(MajikSLink.fromBundle(compact, multi)).rejects.toThrow(
         /exactly one signature/i,
       );

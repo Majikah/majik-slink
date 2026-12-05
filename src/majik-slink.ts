@@ -71,6 +71,11 @@ function assertBoundedSLinkString(
       maxLength + " characters without control characters");
   }
 }
+function safeInputErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : "Unknown input error";
+  return message.length > 256 ? message.slice(0, 253) + "..." : message;
+}
+
 function parseCanonicalIsoDate(value: unknown, field: string): Date {
   assertBoundedSLinkString(value, field, 32);
   const parsed = new Date(value);
@@ -732,7 +737,10 @@ export class MajikSLink {
       });
     } catch (err) {
       if (err instanceof MajikSLinkError) throw err;
-      throw new MajikSLinkSerializationError("Failed to deserialize MajikSLink from JSON.", err);
+      throw new MajikSLinkSerializationError(
+        "Failed to deserialize MajikSLink from JSON: " + safeInputErrorMessage(err),
+        err,
+      );
     }
   }
 
@@ -833,7 +841,11 @@ export class MajikSLink {
       return slink;
     } catch (err) {
       if (err instanceof MajikSLinkError) throw err;
-      throw new MajikSLinkSerializationError("Failed to reconstruct MajikSLink from its detached bundle.", err);
+      throw new MajikSLinkSerializationError(
+        "Failed to reconstruct MajikSLink from its detached bundle: " +
+          safeInputErrorMessage(err),
+        err,
+      );
     }
   }
 
