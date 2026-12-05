@@ -10,7 +10,9 @@ All notable changes to Majik SLink are documented here.
 - Verify the full-record SHA-256 hash and verification code alongside the embedded signature.
 - Prevent creation of already-verified records and reject impossible reference/verified state combinations.
 - Reject URLs containing embedded username/password credentials.
-- Clarify that the v1 signature does not bind scheme, port, query, or fragment components.
+- Add a signed query-parameter policy with `all` (default), `allowlist`, and `none` modes; persist it in full and compact records.
+- Bind the resolved query policy and selected decoded query entries into the existing `majik-slink-v1:` canonical payload.
+- Retain scheme, port, and fragment as explicitly unsigned URL components.
 
 - Enforce exact full-record, compact-record, and bundle wrapper schemas.
 - Reject untrusted object graphs containing accessors, cycles, sparse arrays, symbols, exotic prototypes, prototype-related keys, non-finite numbers, excessive nesting, or oversized data.
