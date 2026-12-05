@@ -24,7 +24,7 @@ export type SLinkClaimType = "ownership" | "attribution" | "reference";
 
 export type SLinkVerificationMethod = "dns_txt" | "page_content" | null;
 
-/** Verification status of a MajikSLink */
+/** Verification status of a MajikSLink. Reference claims cannot enter pending, verified, or failed states. */
 export type SLinkVerificationStatus =
   | "pending"
   | "unverified" // created but scrape not yet attempted

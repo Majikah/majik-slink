@@ -52,3 +52,6 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Verify npm package contents
+        run: npm pack --dry-run

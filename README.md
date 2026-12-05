@@ -33,7 +33,7 @@ The SDK does not depend on Supabase, Cloudflare, R2, or a particular storage pro
 npm install @majikah/majik-slink @majikah/majik-key @majikah/majik-signature
 ```
 
-Node.js `>=22.12.0` is required.
+Node.js `>=22.12.0` is required. CI validates Node.js `22.12.0` and Node.js `24`.
 
 ## Quick Start
 
@@ -166,6 +166,53 @@ const restoredFromJson = MajikSLink.fromJSON(fullJson);
 ```
 
 Use full JSON when a self-contained JSON representation is required. Use compact JSON plus the detached artifact for cloud persistence.
+
+## Serialization Limits and Persistence Contract
+
+SLink uses an explicit persistence boundary. The complete signature belongs in the detached MJKSIG artifact; it must not be duplicated in the compact database record.
+
+### Exact JSON shapes
+
+The full version-2 SLink JSON record contains these fields:
+
+    version, id, user_id, muid, domain, subdomain, path, url, hash,
+    v_code, source, claim_type, verification_method, status,
+    timestamp, verified_at, signature
+
+The compact record contains the same metadata fields **without** the signature property. The parser rejects missing fields, unknown fields, and a signature injected into compact metadata. The bundle wrapper is independently versioned and has exactly three fields: version (1), compact (MajikSLinkCompactJSON), and mjksig (Blob).
+
+The compact record is suitable for a Supabase JSON/JSONB column. The MJKSIG artifact is stored separately in object storage. Derive its storage key from the owner and SLink IDs; do not add a storage-provider-specific key to the cryptographic record.
+
+### Input ceilings
+
+The limits are deliberately lower than the generic Majik Signature envelope ceiling because a SLink contains exactly one URL signature and a small metadata record.
+
+| Exported constant | Current limit | Applied to |
+|---|---:|---|
+| MAX_SLINK_JSON_BYTES | 256 KiB | Full and compact JSON ingress and full JSON serialization |
+| MAX_SLINK_MJKSIG_BYTES | 256 KiB | Complete detached MJKSIG artifact, including its header |
+| MAX_SLINK_URL_CHARS | 8,192 | Original URL and normalized path inputs |
+| MAX_SLINK_IDENTIFIER_CHARS | 256 | SLink ID, user ID, and MUID |
+| MAX_SLINK_JSON_DEPTH | 16 | Caller-supplied JSON object nesting |
+| MAX_SLINK_JSON_NODES | 2,048 | Caller-supplied JSON object graph |
+
+All limits are enforced before expensive cryptographic reconstruction or binary parsing. Base64 transport is bounded before decoding, must use canonical padded Base64, and is decoded with fatal UTF-8 validation.
+
+### Parsing and verification guarantees
+
+- MajikSLink.fromJSON() accepts only a plain, data-only object with the exact full-record schema. It copies the object and rejects accessors, cycles, sparse arrays, symbols, exotic prototypes, forbidden prototype-related keys, non-finite numbers, excessive nesting, and oversized data.
+- MajikSLink.fromBundle() validates the compact schema before reading the artifact. It checks the artifact size before reading it, accepts only Blob, File, Uint8Array, or ArrayBuffer, requires exactly one SLink signature, verifies the signature, and recomputes the canonical URL hash and verification code.
+- MajikSLink.deserialize() requires canonical Base64 and valid UTF-8, applies encoded/decoded size ceilings, then validates the full JSON schema.
+- fromJSON() validates record structure and signature shape but does not itself establish signer identity or complete cryptographic trust. Call verify(); when signer identity matters, supply public keys authenticated through MUID. DNS TXT or page-content proof remains a separate application-level check.
+- The v1 canonical payload intentionally covers registered domain, subdomain, and path only. Scheme, port, query string, and fragment are not signed; URLs differing only in those components share a digest. This matters for routes such as YouTube `/watch?v=...`, where video identity is in the query string. Treat SLink as proof of the domain/path identity it actually signs, not as proof of a unique query-identified resource. Embedded username/password URL credentials are rejected.
+- The signature authenticates the canonical URL payload and its signed timestamp. Fields such as id, user_id, muid, source, claim_type, verification_method, status, and verified_at are application/database metadata and are not bound by that URL signature. Protect them with server-side authorization and database policies; never treat a client-supplied verified status as proof that a challenge was completed.
+- The SDK does not fetch or scrape the target URL. It does not prevent an application from making unsafe network requests with user-provided URLs; applications must apply their own SSRF controls, DNS/IP filtering, redirect policy, and request timeouts if they perform URL retrieval.
+
+### Defensive-copy behavior
+
+A MajikSLink instance is frozen. Its status transitions remain available through the explicit markPending(), markVerified(), markFailed(), and markSignatureInvalid() methods. create() only initializes an SLink as unverified or pending; markVerified() requires a valid signature and matching hash/code (and accepts MUID-authenticated public keys), and cannot be used for reference claims. Reference claims also cannot enter pending or failed challenge states. Mutable values are not exposed by reference: timestamp and verifiedAt return new Date objects, signature returns an independent MajikSignature instance, and signatureJSON, toJSON(), and toCompact() return detached snapshots.
+
+The record version (2), bundle wrapper version (1), MJKSIG container version, and canonical signing protocol version are separate contracts. The canonical payload prefix remains majik-slink-v1:; do not change it as part of a storage-only release.
 
 ## API Overview
 
