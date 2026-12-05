@@ -4,11 +4,18 @@ import { MajikKey } from "@majikah/majik-key";
 import { MajikSLinkSigningError, MajikSLinkValidationError } from "./errors.js";
 import {
   SLinkClaimType,
+  SLinkQueryParamsPolicy,
   SLinkSource,
   SLinkVerificationMethod,
   UrlInfo,
 } from "./types.js";
-import { CANONICAL_PREFIX, MAX_SLINK_URL_CHARS } from "./constants.js";
+import {
+  CANONICAL_PREFIX,
+  MAX_SLINK_QUERY_PARAM_KEYS,
+  MAX_SLINK_QUERY_PARAM_KEY_CHARS,
+  MAX_SLINK_URL_CHARS,
+} from "./constants.js";
+import { assertExactKeys, cloneSafeJsonObject } from "./input.js";
 import psl from "psl";
 
 export async function sha256Hex(input: string): Promise<string> {
@@ -116,8 +123,55 @@ export function assertUnlockedKey(key: MajikKey): void {
 // ─── URL normalisation ────────────────────────────────────────────────────────
 
 /**
- * Parse and normalise a URL into its constituent parts, stripping all query
- * params, auth, fragments, and trailing slashes from the path.
+ * Normalize an untrusted query-parameter policy into its canonical persisted
+ * representation. The default policy includes every query parameter.
+ */
+export function normalizeQueryParamsPolicy(
+  input?: unknown,
+): SLinkQueryParamsPolicy {
+  const candidate = input === undefined ? { mode: "all" } : input;
+  const policy = cloneSafeJsonObject(candidate, "SLink queryParams policy");
+  if (policy.mode === "all" || policy.mode === "none") {
+    assertExactKeys(policy, ["mode"], "SLink queryParams policy");
+    return Object.freeze({ mode: policy.mode });
+  }
+  if (policy.mode !== "allowlist") {
+    throw new TypeError('queryParams.mode must be "all", "allowlist", or "none"');
+  }
+
+  assertExactKeys(policy, ["mode", "keys"], "SLink queryParams policy");
+  if (!Array.isArray(policy.keys) ||
+    policy.keys.length < 1 ||
+    policy.keys.length > MAX_SLINK_QUERY_PARAM_KEYS) {
+    throw new TypeError(
+      "queryParams.keys must contain between 1 and " +
+        MAX_SLINK_QUERY_PARAM_KEYS + " parameter names",
+    );
+  }
+
+  const keys = policy.keys.map((key, index) => {
+    if (typeof key !== "string" || key.length === 0 ||
+      key.length > MAX_SLINK_QUERY_PARAM_KEY_CHARS ||
+      /[\x00-\x1f\x7f]/.test(key)) {
+      throw new TypeError(
+        "queryParams.keys[" + index + "] must be a non-empty string of at most " +
+          MAX_SLINK_QUERY_PARAM_KEY_CHARS + " characters without control characters",
+      );
+    }
+    return key;
+  });
+
+  const normalizedKeys = Array.from(new Set(keys)).sort();
+  return Object.freeze({
+    mode: "allowlist",
+    keys: Object.freeze(normalizedKeys),
+  });
+}
+
+/**
+ * Parse and normalize a URL into its constituent parts. Query entries are
+ * decoded using URLSearchParams while preserving occurrence order and
+ * duplicate names. Fragments and credentials are not retained.
  *
  * Returns null when the URL cannot be resolved to a valid PSL domain.
  */
@@ -150,11 +204,19 @@ export function parseUrlInfo(rawUrl: string): UrlInfo | null {
     if (!path) path = "/";
 
     const cleanUrl = `${parsedUrl.protocol}//${hostnameStr}${path}`;
+    const queryEntries = Array.from(parsedUrl.searchParams.entries());
 
-    // Canonical string that is hashed and signed
-    const canonical = `${CANONICAL_PREFIX}${subdomain ?? "root"}::${sld}::${tld}::${path}`;
+    // The default preview canonicalization includes all query parameters.
+    const canonical = buildCanonical(
+      subdomain,
+      sld,
+      tld,
+      path,
+      { mode: "all" },
+      queryEntries,
+    );
 
-    return { domain, sld, tld, subdomain, path, cleanUrl, canonical };
+    return { domain, sld, tld, subdomain, path, cleanUrl, queryEntries, canonical };
   } catch {
     return null;
   }
@@ -169,8 +231,32 @@ export function buildCanonical(
   sld: string,
   tld: string,
   path: string,
+  queryParams: SLinkQueryParamsPolicy = { mode: "all" },
+  queryEntries: readonly [string, string][] = [],
 ): string {
-  return `${CANONICAL_PREFIX}${subdomain ?? "root"}::${sld}::${tld}::${path}`;
+  const policy = normalizeQueryParamsPolicy(queryParams);
+  const allowlisted = policy.mode === "allowlist"
+    ? new Set(policy.keys)
+    : null;
+  const selectedEntries = policy.mode === "none"
+    ? []
+    : queryEntries
+        .filter(([key]) =>
+          policy.mode === "all" || (allowlisted !== null && allowlisted.has(key)),
+        )
+        .map(([key, value]) => [key, value] as [string, string]);
+
+  // JSON encoding makes the policy, selected values, and URL parts
+  // unambiguous. The established protocol prefix intentionally remains v1.
+  const payload = JSON.stringify({
+    subdomain: subdomain ?? "root",
+    sld,
+    tld,
+    path,
+    queryParams: policy,
+    query: selectedEntries,
+  });
+  return CANONICAL_PREFIX + payload;
 }
 
 /**

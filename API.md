@@ -8,10 +8,10 @@ This document describes the version-2 SLink JSON model and the split-persistence
 |---|---:|---|
 | SLink record | 2 | Full and compact SLink metadata schema |
 | SLink bundle wrapper | 1 | JSON wrapper containing compact metadata and a detached MJKSIG Blob |
-| Canonical URL signing protocol | 1 | Signed payload prefix remains `majik-slink-v1:` |
+| Canonical URL signing protocol | 1 | Signed payload prefix remains `majik-slink-v1:`; canonical data includes the persisted query policy and selected query entries |
 | MJKSIG container | Managed by majik-signature | Binary framing and CBOR payload version |
 
-A change to the database projection or artifact storage layout does not, by itself, change the canonical signing protocol or invalidate signatures.
+The query-policy addition deliberately retains the existing `majik-slink-v1:` prefix. There are no live SLink records to migrate; the model remains record version 2 and requires the new `query_params` field.
 
 ## Serialization types
 
@@ -22,6 +22,7 @@ A change to the database projection or artifact storage layout does not, by itse
 - `version`: exactly 2
 - `id`, `user_id`, `muid`: non-empty bounded identifiers
 - `domain`, `subdomain`, `path`, `url`: normalized URL metadata
+- `query_params`: canonical signed policy; `all`, `allowlist` with sorted unique `keys`, or `none`
 - `hash`: lowercase 64-character SHA-256 hex digest
 - `v_code`: `majik-slink:` plus the first 32 hash characters
 - `source`, `claim_type`, `verification_method`, `status`: validated enum fields; source must match recognized platforms derived from the registered domain; unrecognized domains may use website or other
@@ -33,6 +34,16 @@ Full records reject unknown and missing root fields.
 ### Compact database record
 
 `MajikSLinkCompactJSON` is exactly `MajikSLinkJSON` without `signature`. It retains the metadata needed for listing, filtering, and identifying the detached signature artifact. It is suitable for a Supabase JSONB column.
+
+The query policy accepts exactly one of these shapes:
+
+```typescript
+{ mode: "all" }
+{ mode: "allowlist", keys: ["v"] }
+{ mode: "none" }
+```
+
+The default is `{ mode: "all" }`. Allowlist keys are matched case-sensitively after `URLSearchParams` decoding, deduplicated, sorted, and bounded to 64 names of at most 256 characters each. Matching query occurrences retain their original order and duplicates. An empty allowlist is invalid; use `none` to exclude every query value. The resolved policy is persisted as `query_params` and is part of the signed canonical payload.
 
 Compact records reject:
 - A missing required metadata property.
@@ -56,6 +67,8 @@ The wrapper version is independent of the SLink record version and MJKSIG contai
 
 | Method | Input | Return | Guarantees |
 |---|---|---|---|
+| `MajikSLink.create(url, key, userId, muid, options?)` | Optional `queryParams` policy | `Promise<MajikSLink>` | Defaults to signing all query parameters; binds the resolved policy and selected entries |
+| `MajikSLink.generateChallenge(url, policy?)` | Optional query policy | `Promise<SLinkCodePreview \| null>` | Preview hash/code uses the same policy-aware canonicalization |
 | `slink.toJSON()` | — | `MajikSLinkJSON` | Full detached JSON snapshot |
 | `MajikSLink.fromJSON(input)` | Unknown full-record input | `MajikSLink` | Exact schema, data-only object graph, bounds, URL metadata and signature-structure validation |
 | `slink.toCompact()` | — | `MajikSLinkCompactJSON` | Fresh metadata-only database projection |
@@ -133,7 +146,9 @@ A successful `fromBundle()` establishes that:
 3. The signature verifies against its embedded public keys over the SLink canonical URL.
 4. The compact hash and verification code match that canonical URL.
 
-The v1 canonical payload intentionally covers registered domain, subdomain, and path only. Scheme, port, query string, and fragment are not signed. Consequently, two URLs that differ only in those components produce the same SLink digest. The original `url` field retains the input URL, but embedded username/password credentials are rejected. Do not use unsigned scheme, port, query, or fragment metadata as a trusted fetch target. This matters for routes such as YouTube `/watch?v=...`, where video identity exists in the query string. Use this v1 format for the page/domain-path identity it actually signs, not as proof of a unique query-identified resource.
+The v1 canonical payload covers registered domain, subdomain, path, the persisted `query_params` policy, and the selected query name/value pairs. The default `{ mode: "all" }` signs every query entry. `{ mode: "allowlist", keys: ["v"] }` signs only the matching YouTube video ID and ignores unlisted tracking or context parameters. `{ mode: "none" }` signs no query values. The policy itself is part of the canonical payload, so changing the mode or allowlist invalidates the signature.
+
+Query names are matched case-sensitively after WHATWG `URLSearchParams` decoding. Duplicate occurrences of allowed keys and their original order are retained. Allowlist keys are deduplicated and sorted in the stored policy. No parameter names are automatically classified as tracking noise. Scheme, port, and fragment remain unsigned; excluded query values are also unauthenticated and must not be used as trusted resource selectors or fetch targets. Embedded username/password credentials are rejected.
 
 This is not proof that the embedded keys belong to the claimed MUID. The SLink signature authenticates the canonical URL payload and its signed timestamp; fields such as id, user_id, muid, source, claim_type, verification_method, status, and verified_at are application/database metadata and are not bound by that URL signature. Protect these fields with server-side authorization and database policies. In particular, never treat a client-supplied status of verified as proof that an ownership challenge was completed.
 

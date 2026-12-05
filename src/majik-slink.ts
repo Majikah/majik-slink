@@ -18,6 +18,7 @@ import {
   MajikSLinkCompactJSON,
   SLinkClaimType,
   SLinkCodePreview,
+  SLinkQueryParamsPolicy,
   SLinkSource,
   SLinkVerificationMethod,
   SLinkVerificationStatus,
@@ -49,6 +50,7 @@ import {
   detectSource,
   generateId,
   parseUrlInfo,
+  normalizeQueryParamsPolicy,
   sha256Hex,
 } from "./core/utils.js";
 
@@ -57,7 +59,7 @@ const CONSTRUCTOR_TOKEN = Symbol("MajikSLink.internal-constructor");
 
 const SLINK_JSON_FIELDS = [
   "version", "id", "user_id", "muid", "domain", "subdomain", "path",
-  "url", "hash", "v_code", "source", "claim_type", "verification_method",
+  "url", "query_params", "hash", "v_code", "source", "claim_type", "verification_method",
   "status", "timestamp", "verified_at", "signature",
 ] as const;
 const SLINK_COMPACT_FIELDS = SLINK_JSON_FIELDS.filter((field) => field !== "signature");
@@ -89,7 +91,11 @@ function parseCanonicalIsoDate(value: unknown, field: string): Date {
 }
 function validateSLinkMetadataRecord(
   record: Record<string, unknown>, includeSignature: boolean,
-): { timestamp: Date; verifiedAt: Date | null } {
+): {
+  timestamp: Date;
+  verifiedAt: Date | null;
+  queryParams: SLinkQueryParamsPolicy;
+} {
   assertExactKeys(record, includeSignature ? SLINK_JSON_FIELDS : SLINK_COMPACT_FIELDS,
     includeSignature ? "MajikSLink JSON" : "MajikSLink compact JSON");
   if (record.version !== SLINK_VERSION) {
@@ -141,6 +147,17 @@ function validateSLinkMetadataRecord(
   if (record.status === "verified" && verifiedAt === null) {
     throw new TypeError("verified records must include verified_at");
   }
+  const queryParams = normalizeQueryParamsPolicy(record.query_params);
+  if (queryParams.mode === "allowlist") {
+    const rawKeys = (record.query_params as { keys?: unknown[] }).keys;
+    if (
+      !Array.isArray(rawKeys) ||
+      rawKeys.length !== queryParams.keys.length ||
+      rawKeys.some((key, index) => key !== queryParams.keys[index])
+    ) {
+      throw new TypeError("query_params.keys must be sorted and deduplicated");
+    }
+  }
   if (
     record.claim_type === "reference" &&
     (record.status === "pending" || record.status === "verified" || record.status === "failed")
@@ -163,7 +180,7 @@ function validateSLinkMetadataRecord(
     typeof record.signature !== "object" || Array.isArray(record.signature))) {
     throw new TypeError('"signature" must be a full MajikSignatureJSON object');
   }
-  return { timestamp, verifiedAt };
+  return { timestamp, verifiedAt, queryParams };
 }
 
 // ─── MajikSLink ───────────────────────────────────────────────────────────────
@@ -175,11 +192,10 @@ function validateSLinkMetadataRecord(
  * A MajikSLink cryptographically associates a MUID/MajikKey with a
  * publicly-accessible URL by:
  *
- *   1. Normalising the URL to a canonical form (scheme + subdomain + domain +
- *      tld + path, no query string, no fragment, no trailing slash).
- *   2. Deriving a short, deterministic verification code from a SHA-256 digest
- *      of the canonical URL parts — so the same resource always produces the
- *      same code regardless of query params or tracking tokens.
+ *   1. Normalizing the URL's domain, subdomain, and path, then applying the
+ *      signed query-parameter policy (all, allowlist, or none).
+ *   2. Deriving a short, deterministic verification code from the selected
+ *      canonical URL parts and query values. Fragments are never included.
  *   3. Signing the canonical URL string with the signer's MajikKey via
  *      MajikSignature (Ed25519 + ML-DSA-87 hybrid), retained as a complete,
  *      self-contained signature record with its public keys. The record is
@@ -204,8 +220,12 @@ function validateSLinkMetadataRecord(
  * association between the signer's identity and the URL.
  *
  * Canonical URL format (what is signed):
- *   "majik-slink-v1:<subdomain>::<sld>::<tld>::<path>"
- *   e.g. "majik-slink-v1:www::youtube::com::/watch/dQw4w9WgXcQ"
+ *   "majik-slink-v1:" + JSON({
+ *     subdomain, sld, tld, path,
+ *     queryParams: { mode, keys? },
+ *     query: [[parameterName, parameterValue], ...]
+ *   })
+ * The established signing prefix remains majik-slink-v1:.
  *
  * Verification code format:
  *   "majik-slink:<first 32 hex chars of SHA-256(canonical)>"
@@ -226,6 +246,7 @@ export class MajikSLink {
 
   private readonly _url: string; // original input URL
   private readonly _clean_url: string; // stripped clean URL
+  private readonly _query_params: SLinkQueryParamsPolicy;
 
   private readonly _hash: string; // SHA-256 hex of canonical
   private readonly _v_code: string; // "majik-slink:<hash[:32]>"
@@ -259,6 +280,7 @@ export class MajikSLink {
     this._path = data.path;
     this._url = data.url;
     this._clean_url = data.clean_url;
+    this._query_params = normalizeQueryParamsPolicy(data.query_params);
     this._hash = data.hash;
     this._v_code = data.v_code;
     this._source = data.source;
@@ -311,13 +333,19 @@ export class MajikSLink {
     return this._path;
   }
 
-  /** Original URL as supplied; v1 signatures do not bind scheme, port, query, or fragment. */
+  /** Original URL as supplied. Query authentication follows queryParams. */
   get url(): string {
     return this._url;
   }
   /** Query-param-free URL */
   get cleanUrl(): string {
     return this._clean_url;
+  }
+  /** Resolved signed query-parameter policy. Returned as a defensive snapshot. */
+  get queryParams(): SLinkQueryParamsPolicy {
+    return this._query_params.mode === "allowlist"
+      ? { mode: "allowlist", keys: [...this._query_params.keys] }
+      : { mode: this._query_params.mode };
   }
 
   /** SHA-256 hex digest of the canonical string */
@@ -411,12 +439,11 @@ export class MajikSLink {
   /**
    * Create and sign a new MajikSLink.
    *
-   * @param rawUrl   The public URL to sign. Query params and fragments are
-   *                 stripped before signing — identical resources with different
-   *                 params will always produce the same hash / v_code.
+   * @param rawUrl   The public URL to sign. The queryParams policy determines
+   *                 which query entries are authenticated; fragments are excluded.
    * @param key      An unlocked MajikKey with signing keys present.
    * @param userId   The ID of the user who owns this SLink.
-   * @param options  Optional overrides (id, timestamp, status).
+   * @param options  Optional overrides, including the signed queryParams policy.
    *
    * @throws {MajikSLinkValidationError} for bad inputs.
    * @throws {MajikSLinkSigningError}    when the key is locked or lacks signing keys.
@@ -441,6 +468,7 @@ export class MajikSLink {
       status?: "unverified" | "pending";
       claimType?: SLinkClaimType; // defaults to "ownership"
       verificationMethod?: SLinkVerificationMethod; // defaults by claim type
+      queryParams?: SLinkQueryParamsPolicy; // defaults to { mode: "all" }
     },
   ): Promise<MajikSLink> {
     // ── Validate inputs ──────────────────────────────────────────────────
@@ -457,6 +485,24 @@ export class MajikSLink {
         `Could not parse URL into a valid domain: "${rawUrl}". Ensure it is a public https:// URL.`,
       );
     }
+
+    let queryParams: SLinkQueryParamsPolicy;
+    try {
+      queryParams = normalizeQueryParamsPolicy(options?.queryParams);
+    } catch (err) {
+      throw new MajikSLinkValidationError(
+        'queryParams must be { mode: "all" }, { mode: "none" }, or { mode: "allowlist", keys: [...] }.',
+        err,
+      );
+    }
+    const canonical = buildCanonical(
+      urlInfo.subdomain,
+      urlInfo.sld,
+      urlInfo.tld,
+      urlInfo.path,
+      queryParams,
+      urlInfo.queryEntries,
+    );
 
     const id = options?.id ?? generateId();
     assertBoundedSLinkString(id, "id");
@@ -507,12 +553,12 @@ export class MajikSLink {
     }
     const ts = new Date(timestampMs);
 
-    const hash = await sha256Hex(urlInfo.canonical);
+    const hash = await sha256Hex(canonical);
     const v_code = `${CODE_PREFIX}${hash.slice(0, CODE_HEX_LENGTH)}`;
 
     let signature: MajikSignature;
     try {
-      signature = await MajikSignature.sign(urlInfo.canonical, key, {
+      signature = await MajikSignature.sign(canonical, key, {
         contentType: "majik-slink/url",
         timestamp: ts.toISOString(),
       });
@@ -535,6 +581,7 @@ export class MajikSLink {
       path: urlInfo.path,
       url: rawUrl,
       clean_url: urlInfo.cleanUrl,
+      query_params: queryParams,
       hash,
       v_code,
       source: detectSource(urlInfo.sld),
@@ -564,6 +611,7 @@ export class MajikSLink {
    */
   static async generateChallenge(
     rawUrl: string,
+    queryParamsInput?: SLinkQueryParamsPolicy,
   ): Promise<SLinkCodePreview | null> {
     try {
       assertValidHttpUrl(rawUrl);
@@ -574,10 +622,33 @@ export class MajikSLink {
     const urlInfo = parseUrlInfo(rawUrl);
     if (!urlInfo) return null;
 
-    const hash = await sha256Hex(urlInfo.canonical);
+    let queryParams: SLinkQueryParamsPolicy;
+    let canonical: string;
+    try {
+      queryParams = normalizeQueryParamsPolicy(queryParamsInput);
+      canonical = buildCanonical(
+        urlInfo.subdomain,
+        urlInfo.sld,
+        urlInfo.tld,
+        urlInfo.path,
+        queryParams,
+        urlInfo.queryEntries,
+      );
+    } catch {
+      return null;
+    }
+
+    const hash = await sha256Hex(canonical);
     const v_code = `${CODE_PREFIX}${hash.slice(0, CODE_HEX_LENGTH)}`;
 
-    return { v_code, hash, cleanUrl: urlInfo.cleanUrl, urlInfo };
+    const previewUrlInfo = { ...urlInfo, canonical };
+    return {
+      v_code,
+      hash,
+      cleanUrl: urlInfo.cleanUrl,
+      urlInfo: previewUrlInfo,
+      queryParams,
+    };
   }
 
   // ── Cryptographic verification ──────────────────────────────────────────
@@ -609,11 +680,14 @@ export class MajikSLink {
    * real-world identity of the signer.
    */
   verify(publicKeys?: MajikSignerPublicKeys): VerificationResult {
+    const urlInfo = parseUrlInfo(this._url)!;
     const canonical = buildCanonical(
       this._subdomain,
       this._sld,
       this._tld,
       this._path,
+      this._query_params,
+      urlInfo.queryEntries,
     );
     const verificationKeys =
       publicKeys ?? this.#signature.extractPublicKeys();
@@ -714,7 +788,7 @@ export class MajikSLink {
 
   /**
    * Returns true if two SLink instances (or a raw URL + this SLink) refer
-   * to the same normalised domain/subdomain/path canonical resource.
+   * to the same canonical resource under their respective signed query policies.
    *
    * Returns null if the comparison URL cannot be parsed (indicates invalid URL).
    *
@@ -733,26 +807,37 @@ export class MajikSLink {
         info.sld,
         info.tld,
         info.path,
+        this._query_params,
+        info.queryEntries,
       );
+      const thisInfo = parseUrlInfo(this._url)!;
       const thisCanonical = buildCanonical(
         this._subdomain,
         this._sld,
         this._tld,
         this._path,
+        this._query_params,
+        thisInfo.queryEntries,
       );
       return canonical === thisCanonical;
     }
+    const otherInfo = parseUrlInfo(other._url)!;
+    const thisInfo = parseUrlInfo(this._url)!;
     const otherCanonical = buildCanonical(
       other._subdomain,
       other._sld,
       other._tld,
       other._path,
+      other._query_params,
+      otherInfo.queryEntries,
     );
     const thisCanonical = buildCanonical(
       this._subdomain,
       this._sld,
       this._tld,
       this._path,
+      this._query_params,
+      thisInfo.queryEntries,
     );
     return thisCanonical === otherCanonical;
   }
@@ -769,6 +854,7 @@ export class MajikSLink {
       subdomain: this._subdomain,
       path: this._path,
       url: this._url,
+      query_params: this.queryParams,
       hash: this._hash,
       v_code: this._v_code,
       source: this._source,
@@ -791,7 +877,7 @@ export class MajikSLink {
   static fromJSON(raw: unknown): MajikSLink {
     try {
       const json = cloneSafeJsonObject(raw, "MajikSLink JSON", MAX_SLINK_JSON_BYTES);
-      const { timestamp, verifiedAt } = validateSLinkMetadataRecord(json, true);
+      const { timestamp, verifiedAt, queryParams } = validateSLinkMetadataRecord(json, true);
       const signature = MajikSignature.fromJSON(json.signature as MajikSLinkJSON["signature"]);
       const signatureJSON = signature.toJSON();
       if (signatureJSON.contentType !== "majik-slink/url") {
@@ -814,6 +900,7 @@ export class MajikSLink {
         path: json.path as string,
         url: json.url as string,
         clean_url: urlInfo.cleanUrl,
+        query_params: queryParams,
         hash: json.hash as string,
         v_code: json.v_code as string,
         source: json.source as SLinkSource,
@@ -921,7 +1008,15 @@ export class MajikSLink {
         throw new TypeError("The detached signature does not verify against the SLink canonical URL: " +
           (verification.reason ?? "signature verification failed"));
       }
-      const canonical = buildCanonical(slink._subdomain, slink._sld, slink._tld, slink._path);
+      const urlInfo = parseUrlInfo(slink._url)!;
+      const canonical = buildCanonical(
+        slink._subdomain,
+        slink._sld,
+        slink._tld,
+        slink._path,
+        slink._query_params,
+        urlInfo.queryEntries,
+      );
       const expectedHash = await sha256Hex(canonical);
       const expectedCode = CODE_PREFIX + expectedHash.slice(0, CODE_HEX_LENGTH);
       if (slink._hash !== expectedHash || slink._v_code !== expectedCode) {
@@ -992,6 +1087,7 @@ export class MajikSLink {
       `  claim:    ${this._claim_type} (${this._verification_method ?? "no verification possible"})`,
       `  status:   ${this.#status}`,
       `  source:   ${this._source}`,
+      `  query:    ${this._query_params.mode}`,
       `  signed:   ${new Date(this.#timestampMs).toISOString()}`,
       `  verified: ${this.#verifiedAtMs === null ? "—" : new Date(this.#verifiedAtMs).toISOString()}`,
     ].join("\n");

@@ -24,6 +24,15 @@ export type SLinkClaimType = "ownership" | "attribution" | "reference";
 
 export type SLinkVerificationMethod = "dns_txt" | "page_content" | null;
 
+/**
+ * Selects which URL query parameters are authenticated by the SLink signature.
+ * Allowlist keys are normalized to a sorted, unique list before persistence.
+ */
+export type SLinkQueryParamsPolicy =
+  | { mode: "all" }
+  | { mode: "allowlist"; keys: readonly string[] }
+  | { mode: "none" };
+
 /** Verification status of a MajikSLink. Reference claims cannot enter pending, verified, or failed states. */
 export type SLinkVerificationStatus =
   | "pending"
@@ -45,6 +54,8 @@ export interface MajikSLinkJSON {
   path: string;
   /** Original URL supplied by the user */
   url: string;
+  /** Signed policy controlling which query parameters are included in canonical identity. */
+  query_params: SLinkQueryParamsPolicy;
   /** SHA-256 hex digest of the canonical string */
   hash: string;
   /** The short verification code to embed in the page */
@@ -105,7 +116,9 @@ export interface UrlInfo {
   path: string;
   /** Reconstructed clean URL (no params, no fragment) */
   cleanUrl: string;
-  /** The string that is actually hashed + signed */
+  /** Decoded query entries in original order, including duplicate keys. */
+  queryEntries: [string, string][];
+  /** The string that is actually hashed + signed using the default all policy */
   canonical: string;
 }
 
@@ -119,6 +132,8 @@ export interface SLinkCodePreview {
   cleanUrl: string;
   /** Parsed URL parts */
   urlInfo: UrlInfo;
+  /** Resolved query-parameter policy used to generate this preview. */
+  queryParams: SLinkQueryParamsPolicy;
 }
 
 export interface MajikSLinkConstructorOptions {
@@ -133,6 +148,7 @@ export interface MajikSLinkConstructorOptions {
   path: string;
   url: string;
   clean_url: string;
+  query_params: SLinkQueryParamsPolicy;
   hash: string;
   v_code: string;
   source: SLinkSource;

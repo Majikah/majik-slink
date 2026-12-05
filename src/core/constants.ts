@@ -4,8 +4,9 @@
 export const SLINK_VERSION = 2 as const;
 
 /**
- * Version of the canonical signing protocol. Kept at v1 because the signed
- * canonical URL format is unchanged by the SLink storage/model redesign.
+ * Canonical signing protocol version retained for the pre-launch query-policy
+ * semantics. No live SLinks exist, so the payload can be finalized without
+ * migrating existing signatures; the externally agreed prefix remains v1.
  */
 export const CANONICAL_VERSION = 1 as const;
 export const CANONICAL_PREFIX = "majik-slink-v1:" as const;
@@ -23,6 +24,10 @@ export const MAX_SLINK_JSON_BASE64_CHARS =
 export const MAX_SLINK_MJKSIG_BYTES = 256 * 1024;
 /** Maximum raw URL length accepted by SLink URL entry points. */
 export const MAX_SLINK_URL_CHARS = 8_192;
+/** Maximum allowlisted query parameter names accepted by a SLink policy. */
+export const MAX_SLINK_QUERY_PARAM_KEYS = 64;
+/** Maximum length of a single allowlisted query parameter name. */
+export const MAX_SLINK_QUERY_PARAM_KEY_CHARS = 256;
 /** Maximum UTF-16 code units accepted for id, user_id, and MUID fields. */
 export const MAX_SLINK_IDENTIFIER_CHARS = 256;
 /** Maximum object nesting depth accepted for caller-provided JSON objects. */

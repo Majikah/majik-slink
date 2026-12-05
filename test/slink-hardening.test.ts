@@ -78,6 +78,28 @@ describe("SLink hostile-input and serialization hardening", () => {
       );
     });
 
+    it("accepts semantically identical policy objects regardless of JSON property order", async () => {
+      const signed = await MajikSLink.create(
+        "https://youtube.com/watch?v=abc123",
+        key,
+        "slink-security-user",
+        "slink-security-muid",
+        { queryParams: { mode: "allowlist", keys: ["v", "id"] } },
+      );
+      const record = signed.toJSON();
+      (record as any).query_params = {
+        keys: ["id", "v"],
+        mode: "allowlist",
+      };
+
+      const restored = MajikSLink.fromJSON(record);
+      expect(restored.queryParams).toEqual({
+        mode: "allowlist",
+        keys: ["id", "v"],
+      });
+      expect(restored.verify().valid).toBe(true);
+    });
+
     it("rejects unknown, missing, compact-only, and signature-injected fields", async () => {
       const extra = { ...slink.toJSON(), unexpected: true };
       expect(() => MajikSLink.fromJSON(extra)).toThrow(MajikSLinkSerializationError);
@@ -98,6 +120,75 @@ describe("SLink hostile-input and serialization hardening", () => {
       const fullAsCompact = { ...slink.toJSON() };
       await expect(MajikSLink.fromBundle(fullAsCompact as any, artifactBytes))
         .rejects.toThrow(MajikSLinkSerializationError);
+    });
+
+    it("validates canonical query-parameter policies and their signed effect", async () => {
+      const unsorted = {
+        ...slink.toJSON(),
+        query_params: { mode: "allowlist", keys: ["v", "id"] },
+      };
+      expect(() => MajikSLink.fromJSON(unsorted)).toThrow(
+        /sorted and deduplicated/i,
+      );
+
+      const duplicate = {
+        ...slink.toJSON(),
+        query_params: { mode: "allowlist", keys: ["v", "v"] },
+      };
+      expect(() => MajikSLink.fromJSON(duplicate)).toThrow(
+        /sorted and deduplicated/i,
+      );
+
+      const unknownPolicyField = {
+        ...slink.toJSON(),
+        query_params: { mode: "none", keys: [] },
+      };
+      expect(() => MajikSLink.fromJSON(unknownPolicyField)).toThrow(
+        MajikSLinkSerializationError,
+      );
+
+      const invalidMode = {
+        ...slink.toJSON(),
+        query_params: { mode: "selected", keys: ["v"] },
+      };
+      expect(() => MajikSLink.fromJSON(invalidMode)).toThrow(
+        MajikSLinkSerializationError,
+      );
+
+      await expect(
+        MajikSLink.create(
+          "https://youtube.com/watch?v=abc",
+          key,
+          "slink-security-user",
+          "slink-security-muid",
+          { queryParams: { mode: "allowlist", keys: [""] } as any },
+        ),
+      ).rejects.toThrow(/queryParams must be/i);
+    });
+
+    it("rejects a changed query policy when validating the detached signature", async () => {
+      const signed = await MajikSLink.create(
+        "https://youtube.com/watch?v=abc123&utm_source=test",
+        key,
+        "slink-security-user",
+        "slink-security-muid",
+        { queryParams: { mode: "allowlist", keys: ["v"] } },
+      );
+      const changedFull = {
+        ...signed.toJSON(),
+        query_params: { mode: "none" },
+      };
+      const restored = MajikSLink.fromJSON(changedFull);
+      expect(restored.verify().valid).toBe(false);
+
+      const changedCompact = {
+        ...signed.toCompact(),
+        query_params: { mode: "none" },
+      };
+      const artifact = signed.toBundle().mjksig;
+      await expect(
+        MajikSLink.fromBundle(changedCompact as any, artifact),
+      ).rejects.toThrow(/does not verify against the SLink canonical URL/i);
     });
 
     it("rejects compact records with omitted metadata, unknown fields, and accessors", async () => {
