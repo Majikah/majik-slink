@@ -451,11 +451,11 @@ describe("SLink hostile-input and serialization hardening", () => {
       ).rejects.toThrow(MajikSLinkSerializationError);
 
       await expect(
-        MajikSLink.fromBundle({ ...bundle, version: 2 }),
+        MajikSLink.fromBundle({ ...bundle, version: 2 as any }),
       ).rejects.toThrow(MajikSLinkSerializationError);
 
       await expect(
-        MajikSLink.fromBundle(bundle, artifactBytes),
+        MajikSLink.fromBundle(bundle as any, artifactBytes),
       ).rejects.toThrow(MajikSLinkSerializationError);
     });
   });
@@ -635,7 +635,7 @@ describe("SLink hostile-input and serialization hardening", () => {
 
   describe("binary parser and malformed-input handling", () => {
     it("accepts Blob, FileLike Uint8Array views, and ArrayBuffer inputs", async () => {
-      const overriddenBlob = new Blob([artifactBytes], { type: CONTENT_TYPE });
+      const overriddenBlob = new Blob([artifactBytes as BlobPart], { type: CONTENT_TYPE });
       Object.defineProperty(overriddenBlob, "arrayBuffer", {
         configurable: true,
         value: async () => {
