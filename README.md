@@ -31,6 +31,8 @@ The SDK does not depend on Supabase, Cloudflare, R2, or a particular storage pro
 
 ## Installation
 
+The main package is available from `@majikah/majik-slink`. URL-processing helpers can be imported independently from `@majikah/majik-slink/utils`.
+
 ```bash
 npm install @majikah/majik-slink @majikah/majik-key @majikah/majik-signature
 ```
@@ -97,6 +99,41 @@ const withoutTracking = await MajikSLink.create(url, key, userId, muid, {
 ```
 
 With `exclude`, every parameter except the listed decoded names is signed. This is the inverse of `allowlist`. Exclude all query values with `{ mode: "none" }`. All four modes are persisted in `query_params` and cryptographically bound to the signature. `generateChallenge(url, policy)` accepts the same optional policy so previews match the eventual SLink.
+
+### URL utilities
+
+The dedicated `./utils` subpath exposes URL helpers without requiring consumers to import the SLink class:
+
+```typescript
+import {
+  toURL,
+  normalizeSLinkUrl,
+  filterUrlQueryParams,
+  isSLinkEligibleUrl,
+  getUrlInfo,
+} from "@majikah/majik-slink/utils";
+
+const url = toURL("https://www.youtube.com/watch?v=abc123");
+
+const withoutTracking = filterUrlQueryParams(url, {
+  mode: "exclude",
+  keys: ["utm_source", "ref"],
+});
+
+const onlyVideoId = filterUrlQueryParams(url, {
+  mode: "include",
+  keys: ["v"],
+});
+
+if (isSLinkEligibleUrl(withoutTracking)) {
+  const info = getUrlInfo(withoutTracking);
+  console.log(info.domain, info.path, info.queryEntries);
+}
+```
+
+`toURL()` returns a fresh WHATWG URL object. `normalizeSLinkUrl()` additionally enforces SLink's HTTP(S), credential, size, and registered-domain requirements. `filterUrlQueryParams()` returns a new URL and preserves the original order and duplicate occurrences of the retained query entries. `getUrlInfo()` returns the complete normalized `UrlInfo` or throws a validation error; `isSLinkEligibleUrl()` provides a non-throwing eligibility check. Eligibility is a URL-format/domain check, not proof of ownership or permission to fetch the URL safely.
+
+`MajikSLink.create()`, `MajikSLink.generateChallenge()`, and `slink.isSameResource()` also accept either a string or a URL instance. Inputs are copied and normalized to their `href`; caller-owned URL objects are never mutated.
 
 ### Verify a signature
 
