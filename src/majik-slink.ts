@@ -317,8 +317,10 @@ export class MajikSLink {
 
   /** Return a detached JSON snapshot of the complete signature record. */
   get signatureJSON() {
-    return cloneSafeJsonObject(this.#signature.toJSON(), "MajikSignature JSON snapshot")
-      as ReturnType<MajikSignature["toJSON"]>;
+    return cloneSafeJsonObject(
+      this.#signature.toJSON(),
+      "MajikSignature JSON snapshot",
+    ) as ReturnType<MajikSignature["toJSON"]>;
   }
 
   get claimType(): SLinkClaimType {
