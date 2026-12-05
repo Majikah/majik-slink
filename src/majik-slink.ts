@@ -49,8 +49,8 @@ import {
   defaultVerificationMethod,
   detectSource,
   generateId,
+  parseSLinkUrl,
   parseUrlInfo,
-  normalizeSLinkUrlInput,
   normalizeQueryParamsPolicy,
   sha256Hex,
 } from "./core/utils.js";
@@ -480,8 +480,9 @@ export class MajikSLink {
     assertMajikKey(key);
     assertUnlockedKey(key);
 
-    const normalizedUrl = normalizeSLinkUrlInput(rawUrl);
-    const urlInfo = parseUrlInfo(normalizedUrl);
+    const parsedUrl = parseSLinkUrl(rawUrl);
+    const normalizedUrl = parsedUrl.normalizedUrl;
+    const urlInfo = parsedUrl.urlInfo;
     if (!urlInfo) {
       throw new MajikSLinkValidationError(
         `Could not parse URL into a valid registered domain: "${normalizedUrl}". Ensure it is a public HTTP(S) URL.`,
