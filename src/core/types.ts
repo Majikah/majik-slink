@@ -24,6 +24,9 @@ export type SLinkClaimType = "ownership" | "attribution" | "reference";
 
 export type SLinkVerificationMethod = "dns_txt" | "page_content" | null;
 
+/** Accepted URL inputs. URL instances are copied and never mutated by SLink. */
+export type SLinkUrlInput = string | URL;
+
 /**
  * Selects which URL query parameters are authenticated by the SLink signature.
  * Allowlist keys are normalized to a sorted, unique list before persistence.
