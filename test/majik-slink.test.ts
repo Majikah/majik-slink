@@ -421,7 +421,7 @@ describe("MajikSLink Class Unit Tests", () => {
     it("should safely produce a human-readable summary string (.toSummary)", () => {
       const summary = slink.toSummary();
       expect(typeof summary).toBe("string");
-      expect(summary).toContain(`MajikSLink v1`);
+      expect(summary).toContain(`MajikSLink v2`);
       expect(summary).toContain(`id:`);
       expect(summary).toContain(`claim:    ownership (dns_txt)`);
       expect(summary).toContain(`source:   youtube`);
