@@ -31,6 +31,7 @@ export type SLinkVerificationMethod = "dns_txt" | "page_content" | null;
 export type SLinkQueryParamsPolicy =
   | { mode: "all" }
   | { mode: "allowlist"; keys: readonly string[] }
+  | { mode: "exclude"; keys: readonly string[] }
   | { mode: "none" };
 
 /** Verification status of a MajikSLink. Reference claims cannot enter pending, verified, or failed states. */
