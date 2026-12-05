@@ -194,6 +194,11 @@ describe("SLink hostile-input and serialization hardening", () => {
         MajikSLinkSerializationError,
       );
 
+      const forgedSource = { ...slink.toJSON(), source: "youtube" };
+      expect(() => MajikSLink.fromJSON(forgedSource)).toThrow(
+        /source does not match the platform/i,
+      );
+
       const invalidSource = { ...slink.toJSON(), source: "attacker-controlled" };
       expect(() => MajikSLink.fromJSON(invalidSource)).toThrow(
         MajikSLinkSerializationError,

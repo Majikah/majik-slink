@@ -152,6 +152,9 @@ function validateSLinkMetadataRecord(
     urlInfo.subdomain !== record.subdomain || urlInfo.path !== record.path) {
     throw new TypeError("The stored URL does not match its domain, subdomain, and path fields");
   }
+  if (record.source !== detectSource(urlInfo.sld)) {
+    throw new TypeError("source does not match the platform derived from the registered domain");
+  }
   if (includeSignature && (record.signature === null ||
     typeof record.signature !== "object" || Array.isArray(record.signature))) {
     throw new TypeError('"signature" must be a full MajikSignatureJSON object');
