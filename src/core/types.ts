@@ -1,7 +1,10 @@
 // ─── Supporting types ─────────────────────────────────────────────────────────
 
-import { ISODateString } from "@majikah/majik-key";
-import { MajikSignatureCompactJSON } from "@majikah/majik-signature";
+import type { ISODateString } from "@majikah/majik-key";
+import type {
+  MajikSignature,
+  MajikSignatureJSON,
+} from "@majikah/majik-signature";
 
 /**
  * What kind of relationship the user claims to have with this URL.
@@ -30,7 +33,7 @@ export type SLinkVerificationStatus =
   | "sig_invalid"; // challenge found but signature did not verify
 
 export interface MajikSLinkJSON {
-  version: 1;
+  version: 2;
   id: string;
   user_id: string;
   muid: string;
@@ -57,8 +60,25 @@ export interface MajikSLinkJSON {
   timestamp: ISODateString;
   /** ISO timestamp of the last verification attempt, or null */
   verified_at: ISODateString | null;
-  /** Compact envelope — no embedded public keys. Resolve via muid/signerId at verify time. */
-  signature: MajikSignatureCompactJSON;
+  /** Complete self-contained hybrid signature record, including public keys. */
+  signature: MajikSignatureJSON;
+}
+
+/**
+ * Metadata-only SLink representation for database persistence.
+ * The detached cryptographic artifact is stored separately as MJKSIG.
+ */
+export type MajikSLinkCompactJSON = Omit<MajikSLinkJSON, "signature">;
+
+/**
+ * Portable SLink bundle combining compact metadata and a detached MJKSIG
+ * artifact. The artifact is a Blob using the registered MJKSIG media type.
+ */
+export interface MajikSLinkBundle {
+  /** Bundle wrapper version; independent of the SLink signing protocol. */
+  version: 1;
+  compact: MajikSLinkCompactJSON;
+  mjksig: Blob;
 }
 
 /** Source platform of the signed URL */
@@ -102,7 +122,7 @@ export interface SLinkCodePreview {
 }
 
 export interface MajikSLinkConstructorOptions {
-  version: 1;
+  version: 2;
   id: string;
   user_id: string;
   muid: string;
@@ -120,6 +140,6 @@ export interface MajikSLinkConstructorOptions {
   verification_method?: SLinkVerificationMethod;
   status: SLinkVerificationStatus;
   verified_at: Date | null;
-  signature: MajikSignatureCompactJSON;
+  signature: MajikSignature;
   timestamp: Date;
 }

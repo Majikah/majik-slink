@@ -1,28 +1,31 @@
 # Majik SLink
 
-[![Developed by Zelijah](https://img.shields.io/badge/Developed%20by-Zelijah-red?logo=github&logoColor=white)](https://www.thezelijah.world) ![GitHub Sponsors](https://img.shields.io/github/sponsors/jedlsf?style=plastic&label=Sponsors&link=https%3A%2F%2Fgithub.com%2Fsponsors%2Fjedlsf)
-![npm](https://img.shields.io/npm/v/@majikah/majik-slink) ![npm downloads](https://img.shields.io/npm/dm/@majikah/majik-slink) [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0) ![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue)
+[![Developed by Zelijah](https://img.shields.io/badge/Developed%20by-Zelijah-red?logo=github&logoColor=white)](https://www.thezelijah.world) ![GitHub Sponsors](https://img.shields.io/github/sponsors/jedlsf?style=plastic&label=Sponsors) ![npm](https://img.shields.io/npm/v/@majikah/majik-slink) ![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)
 
-**MajikSLink** is a specialized TypeScript library designed for URL binding, ownership, and cryptographic attribution. It provides a robust, zero-trust mechanism to prove that a specific digital identity (via a **MajikKey** and **MUID**) controls or is attested to a publicly accessible web resource (such as a YouTube channel, social media profile, DNS record, or personal blog).
+**Majik SLink** is a TypeScript library for cryptographically binding a Majik identity to a public URL. It supports ownership, attribution, and reference claims, with deterministic URL canonicalization and hybrid Ed25519 + ML-DSA-87 signatures through `@majikah/majik-signature`.
 
-By combining traditional **Ed25519** signatures with post-quantum **ML-DSA-87 (Dilithium)** hybrid cryptography via `@majikah/majik-signature`, MajikSLink ensures that your identity-to-URL associations are tamper-proof, resilient against future quantum threats, and structurally decoupled for decentralized verification.
+## Architecture
 
-Identities can be created and managed via the web application at **[https://id.majikah.solutions](https://id.majikah.solutions)**.
+A `MajikSLink` always holds a complete `MajikSignature` instance. The SLink record model is now version 2. Its signed canonical URL remains on the `majik-slink-v1:` format because this storage redesign does not change the content or meaning of the signed bytes. The signature includes the signer's public keys, so a serialized SLink can be verified offline without first resolving those keys from MUID.
 
----
+For cloud persistence, keep metadata and the cryptographic artifact separate:
+
+- **Supabase:** persist `MajikSLinkCompactJSON`, produced by `toCompact()`. This is the SLink JSON shape with only the `signature` property omitted.
+- **Object storage:** persist the detached `.mjksig` Blob produced by `toBundle()`, for example in Cloudflare R2.
+- **Reconstruction:** pass the compact JSON and detached artifact to `MajikSLink.fromBundle()`.
+
+The SDK does not depend on Supabase, Cloudflare, R2, or a particular storage provider. The application derives its object key from the SLink ID and owner ID.
 
 ## Key Features
 
-1. **Deterministic URL Normalization:** Automatically converts URLs into a canonical format (`majik-slink-v1:<subdomain>::<sld>::<tld>::<path>`). It strips tracking queries, fragments, and trailing slashes so the exact same core resource always generates a consistent hash and verification code.
-2. **Flexible Claim Types:**
-   * **`ownership`**: The strongest claim, indicating domain control. Verified via DNS TXT records.
-   * **`attribution`**: Indicates content control (e.g., a channel bio or GitHub README) but not DNS control. Verified via page content scraping.
-   * **`reference`**: A pure cryptographic attestation ("this URL is relevant to me") with no independent third-party verification possible.
-3. **Compact Post-Quantum Signatures:** Signatures are stored in a compact envelope. Public keys are *never* embedded directly, requiring verifiers to externally resolve them via the signer's `muid`, ensuring up-to-date registry checks.
-4. **Challenge-Response Verification:** Derives a short OTP-style code (`vCode`) from the SHA-256 hash of the canonical URL to be placed in DNS TXT records or page bios. 
-5. **Serialization Ready:** Built-in support for flawless JSON rehydration (`toJSON` / `fromJSON`) and Base64 serialization (`serialize` / `deserialize`).
-
----
+- Deterministic URL canonicalization: strips query parameters, fragments, credentials, and trailing path slashes before signing.
+- Claim types: `ownership`, `attribution`, and `reference`.
+- Self-contained hybrid signatures: full Ed25519 and ML-DSA-87 public keys are embedded in the signature record.
+- Offline cryptographic verification with embedded public keys.
+- Optional identity verification against externally authenticated MUID public keys.
+- Metadata-only database projections and detached CBOR-based `.mjksig` artifacts.
+- Bundle reconstruction from `Blob`, `File`, `Uint8Array`, or `ArrayBuffer`.
+- DNS TXT and page-content challenge helpers.
 
 ## Installation
 
@@ -30,145 +33,165 @@ Identities can be created and managed via the web application at **[https://id.m
 npm install @majikah/majik-slink @majikah/majik-key @majikah/majik-signature
 ```
 
----
+Node.js `>=22.12.0` is required.
 
-## Quick Start & Usage
+## Quick Start
 
-### 1. Generating a UI Challenge (Without Signing)
-If you are building a UI and want to show the user their verification code *before* they confirm and sign, you can generate a challenge using just the URL.
+### Create a SLink
+
+```typescript
+import { MajikKey } from "@majikah/majik-key";
+import { MajikSLink } from "@majikah/majik-slink";
+
+const mnemonic = await MajikKey.generateMnemonic();
+const key = await MajikKey.create(
+  mnemonic,
+  "my-passphrase",
+  "My Signing Key",
+);
+
+const slink = await MajikSLink.create(
+  "https://github.com/majikah/repo?utm_source=example#readme",
+  key,
+  "user_abc123",
+  "muid_xyz987",
+  { claimType: "ownership" },
+);
+
+console.log(slink.cleanUrl);
+console.log(slink.vCode);
+console.log(slink.signature.signerId);
+```
+
+### Verify a signature
+
+The full signature contains the public keys needed for standalone verification:
+
+```typescript
+const result = slink.verify();
+
+if (result.valid) {
+  console.log("Cryptographic signature is valid");
+} else {
+  console.error(result.reason);
+}
+```
+
+Standalone verification proves that the embedded keys validate the signature over the canonical URL. It does **not** independently prove that those keys belong to the claimed MUID.
+
+When identity authenticity matters, resolve the signer's keys from a trusted MUID source and supply them:
+
+```typescript
+const trustedKeys = await resolvePublicKeysForMuid(slink.muid);
+const trustedResult = slink.verify(trustedKeys);
+```
+
+You should also perform the relevant DNS TXT or page-content challenge check before marking an ownership or attribution claim as verified. Cryptographic verification alone does not prove control of the target URL.
+
+A static helper is also available:
+
+```typescript
+const result = MajikSLink.verifySignature(slink.toJSON());
+// Or pass trusted public keys as the second argument.
+```
+
+### Store a compact record and detached artifact
+
+```typescript
+const bundle = slink.toBundle();
+
+// Store only this object in Supabase.
+const databaseRecord = bundle.compact;
+
+// Store this Blob in object storage.
+const detachedSignature = bundle.mjksig;
+```
+
+For Cloudflare R2, the application can derive a deterministic key:
+
+```typescript
+const objectKey =
+  `slink/users/${slink.userId}/${slink.id}.mjksig`;
+
+await bucket.put(objectKey, detachedSignature, {
+  httpMetadata: {
+    contentType: "application/vnd.majikah.mjksig",
+  },
+});
+
+await supabase
+  .from("majik_slink")
+  .insert(databaseRecord);
+```
+
+Upload the artifact before inserting the database row. Since object storage and PostgreSQL do not share an atomic transaction, make uploads idempotent and clean up orphaned artifacts when a subsequent database operation fails.
+
+Do not fetch the artifact for ordinary SLink list operations. Load it only when a caller needs a complete SLink or cryptographic verification.
+
+### Reconstruct a SLink
 
 ```typescript
 import { MajikSLink } from "@majikah/majik-slink";
 
-const preview = await MajikSLink.generateChallenge("https://github.com/majikah/repo?utm_source=test#readme");
+// compactRecord comes from Supabase.
+// artifact can be a Blob, File, Uint8Array, or ArrayBuffer.
+const slink = await MajikSLink.fromBundle(
+  compactRecord,
+  artifact,
+);
 
-if (preview) {
-  console.log("Canonical URL:", preview.cleanUrl); // https://github.com/majikah/repo
-  console.log("Ask user to add this to their bio:", preview.v_code); // majik-slink:xxxx...
-}
+console.log(slink.signature.signerId);
+console.log(slink.verify().valid);
 ```
 
-### 2. Creating and Signing a New SLink
-To permanently link an identity to a URL, create a `MajikSLink` instance using an unlocked `MajikKey`.
+The convenience overload accepts the bundle returned by `toBundle()`:
 
 ```typescript
-import { MajikKey } from "@majikah/majik-key";
-
-// 1. Initialize and unlock your identity
-const mnemonic = MajikKey.generateMnemonic();
-const key = await MajikKey.create(mnemonic, 'my-passphrase', 'My Signing Key');
-const userId = "user_abc123";
-const muid = "muid_xyz987";
-
-// 2. Create the SLink payload
-const targetUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
-
-const slink = await MajikSLink.create(targetUrl, key, userId, muid, {
-  claimType: "attribution" // Automatically defaults verificationMethod to "page_content"
-});
-
-console.log("Status:", slink.status); // "unverified"
-console.log("Source Platform:", slink.source); // "youtube"
+const bundle = slink.toBundle();
+const restored = await MajikSLink.fromBundle(bundle);
 ```
 
-### 3. Displaying Verification Requirements
-Depending on the `claimType`, you can guide users on how to prove their link:
+Bundle reconstruction validates the MJKSIG container, requires exactly one signature, checks that the signature is for the SLink URL content type, verifies the signature against its embedded keys, and confirms that the stored hash and verification code match the canonical URL.
+
+### Full JSON and compact JSON
 
 ```typescript
-if (slink.verificationMethod === "dns_txt") {
-  console.log("Add a TXT Record:");
-  console.log("Name:", slink.dnsRecordName);   // _majik-challenge.youtube.com
-  console.log("Value:", slink.dnsRecordValue); // majik-slink-verify=majik-slink:a1b2...
-} else if (slink.verificationMethod === "page_content") {
-  console.log("Add this code anywhere in your bio or README:");
-  console.log(slink.vCode); // majik-slink:a1b2...
-  
-  // You can also display it in nice OTP chunks:
-  console.log("Display Code:", slink.codeChunks.join("-"));
-}
+const fullJson = slink.toJSON();
+// Includes signature: MajikSignatureJSON.
+
+const compactJson = slink.toCompact();
+// Same metadata, with the signature property omitted.
+
+const restoredFromJson = MajikSLink.fromJSON(fullJson);
 ```
 
-### 4. Verifying Cryptographic Signatures
-Because MajikSLink uses **compact signatures**, public keys are not stored in the SLink payload. You must fetch the public keys (via `muid`) from your trusted identity registry to verify the claim.
+Use full JSON when a self-contained JSON representation is required. Use compact JSON plus the detached artifact for cloud persistence.
 
-```typescript
-import { MajikSignature } from "@majikah/majik-signature";
+## API Overview
 
-// 1. Fetch public keys from your trusted registry using the SLink's MUID
-const publicKeys = await fetchPublicKeysForMuid(slink.muid); 
+| API | Description |
+|---|---|
+| `MajikSLink.create()` | Create and sign a SLink |
+| `MajikSLink.generateChallenge()` | Generate URL challenge metadata without signing |
+| `slink.verify()` | Verify with embedded keys |
+| `slink.verify(publicKeys)` | Verify against supplied keys, such as keys resolved through MUID |
+| `MajikSLink.verifySignature()` | Static full-JSON verification |
+| `slink.toJSON()` | Export full JSON with the complete signature |
+| `MajikSLink.fromJSON()` | Reconstruct from full JSON |
+| `slink.toCompact()` | Export metadata without the signature |
+| `slink.toBundle()` | Export compact JSON and a detached MJKSIG Blob |
+| `MajikSLink.fromBundle()` | Reconstruct from compact JSON and a FileLike artifact |
+| `slink.serialize()` / `deserialize()` | Base64 transport of the full JSON representation |
 
-// 2. Verify the cryptographic signature against the canonical URL
-const verificationResult = slink.verify(publicKeys);
+## Verification Model
 
-if (verificationResult.valid) {
-    console.log("Valid signature from:", verificationResult.signerId);
-    
-    // 3. (Optional) If you also successfully scraped the vCode from the web:
-    slink.markVerified(); 
-} else {
-    slink.markSignatureInvalid();
-}
-```
+SLink has two distinct verification concerns:
 
-*Note: You can also verify statically without hydrating via `MajikSLink.verifySignature(slinkJSON, publicKeys)`.*
+1. **Cryptographic validity:** the embedded Ed25519 and ML-DSA-87 public keys verify the signature over the canonical SLink URL.
+2. **Identity and claim validity:** an application authenticates the signer keys through MUID and independently checks the DNS TXT or page-content challenge according to the claim type.
 
-### 5. Utilities & Comparisons
-Easily compare URLs to see if they resolve to the exact same signed resource:
-
-```typescript
-// Ignores query params and fragments automatically
-const isMatch = slink.isSameResource("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s");
-console.log(isMatch); // true
-
-// View a human-readable debug summary
-console.log(slink.toSummary());
-```
-
-### 6. Serialization and Database Storage
-Store and retrieve `MajikSLink` objects seamlessly.
-
-```typescript
-// Export to JSON for Database storage
-const jsonPayload = slink.toJSON();
-
-// Hydrate from DB (Note: signatures must still be verified with external keys)
-const hydratedSLink = MajikSLink.fromJSON(jsonPayload);
-
-// Export to Base64 (Useful for QR codes or URL parameters)
-const base64String = slink.serialize();
-const fromBase64 = MajikSLink.deserialize(base64String);
-```
-
----
-
-## Related Ecosystem Projects
-
-*   **[Majik Signature](https://www.npmjs.com/package/@majikah/majik-signature)**: Hybrid post-quantum content signing engine. ([Microsoft Store](https://apps.microsoft.com/detail/9pl9g3xzvd1x))
-*   **[Majik Message](https://message.majikah.solutions)**: Secure messaging platform utilizing Majik Keys and hybrid ML-KEM-768/X25519 protocols for identity-bound communication. ([Microsoft Store](https://apps.microsoft.com/detail/9pmjgvzzjspn))
-*   **[Majik Key](https://www.npmjs.com/package/@majikah/majik-key)**: Foundational seed phrase account library.
-*   **[Majik Universal ID](https://id.majikah.solutions)**: A cryptographically anchored identity layer for the Majikah ecosystem.
-*   **[Majik Envelope](https://www.npmjs.com/package/@majikah/majik-envelope)**: Post-quantum group encryption.
-
----
+Do not treat embedded public keys as proof of real-world identity. The SDK makes offline cryptographic verification possible; the application remains responsible for authenticating the MUID-to-key relationship and the URL-control claim.
 
 ## License
 
-[Apache-2.0](LICENSE) — free for personal and commercial use.
-
----
-
-## Author
-
-Developed by **Josef Elijah Fabian (Zelijah)** | [Majikah Solutions OPC](https://majikah.solutions/about)
-
-**Developer**: [Josef Elijah Fabian](https://github.com/jedlsf)  
-**GitHub**: [https://github.com/Majikah](https://github.com/Majikah)  
-**Project Repository**: [https://github.com/Majikah/majik-slink](https://github.com/Majikah/majik-slink)  
-
----
-
-## Contact
-
-- **Business Email**: [business@majikah.solutions](mailto:business@majikah.solutions)
-- **Official Website**: [https://www.thezelijah.world](https://www.thezelijah.world)
-- **Majikah Ecosystem**: [https://majikah.solutions](https://majikah.solutions)
+Apache-2.0
