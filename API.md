@@ -64,12 +64,30 @@ Compact records reject:
 
 The wrapper version is independent of the SLink record version and MJKSIG container version.
 
+## URL utility subpath
+
+Import URL helpers from `@majikah/majik-slink/utils`; this entry point does not require importing the main `MajikSLink` class.
+
+| Helper | Input | Result |
+|---|---|---|
+| `toURL(input)` | String or URL | Fresh WHATWG URL object; throws for invalid absolute URLs |
+| `normalizeSLinkUrl(input)` | String or URL | Fresh URL object normalized and validated against SLink's HTTP(S), credential, length, and registered-domain rules |
+| `filterUrlQueryParams(input, { mode: "include" \| "exclude", keys })` | String or URL plus decoded parameter names | Fresh URL with only matching entries (`include`) or all except matching entries (`exclude`); preserves order and duplicates |
+| `isSLinkEligibleUrl(input)` | String or URL | Boolean; does not throw for invalid or ineligible URLs |
+| `getUrlInfo(input)` | String or URL | Complete normalized `UrlInfo`; throws `MajikSLinkValidationError` when ineligible |
+
+The query filter is a preprocessing helper, separate from the cryptographic `queryParams` policy. Its `include` and `exclude` modes accept an empty key list: an empty include list removes all query entries, while an empty exclude list leaves them all. Query names are compared case-sensitively after WHATWG `URLSearchParams` decoding. Filtering returns a new URL and never mutates a caller-provided URL instance.
+
+The subpath also re-exports the existing lower-level URL helpers: `parseUrlInfo`, `buildCanonical`, `detectSource`, `defaultVerificationMethod`, and `normalizeQueryParamsPolicy`, along with their public supporting types.
+
+URL eligibility means the value is syntactically valid for SLink and resolves to a registered public-suffix domain. It is not ownership verification, an SSRF check, or a guarantee that making a network request to the URL is safe.
+
 ## Public methods
 
 | Method | Input | Return | Guarantees |
 |---|---|---|---|
-| `MajikSLink.create(url, key, userId, muid, options?)` | Optional `queryParams` policy | `Promise<MajikSLink>` | Defaults to signing all query parameters; binds the resolved policy and selected entries |
-| `MajikSLink.generateChallenge(url, policy?)` | Optional query policy | `Promise<SLinkCodePreview \| null>` | Preview hash/code uses the same policy-aware canonicalization |
+| `MajikSLink.create(url, key, userId, muid, options?)` | String or URL instance plus optional `queryParams` policy | `Promise<MajikSLink>` | Copies and normalizes the URL input, defaults to signing all query parameters, and binds the resolved policy and selected entries |
+| `MajikSLink.generateChallenge(url, policy?)` | String or URL instance plus optional query policy | `Promise<SLinkCodePreview \| null>` | Preview hash/code uses the same normalized URL and policy-aware canonicalization |
 | `slink.toJSON()` | — | `MajikSLinkJSON` | Full detached JSON snapshot |
 | `MajikSLink.fromJSON(input)` | Unknown full-record input | `MajikSLink` | Exact schema, data-only object graph, bounds, URL metadata and signature-structure validation |
 | `slink.toCompact()` | — | `MajikSLinkCompactJSON` | Fresh metadata-only database projection |
