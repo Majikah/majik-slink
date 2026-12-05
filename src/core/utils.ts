@@ -104,7 +104,7 @@ function normalizeSLinkUrlObject(rawUrl: SLinkUrlInput): URL {
       `URL must be a non-empty string no longer than ${MAX_SLINK_URL_CHARS} characters.`,
     );
   }
-  if (/[\\x00-\\x1f\\x7f]/.test(value)) {
+  if (/[\x00-\x1f\x7f]/.test(value)) {
     throw new MajikSLinkValidationError("URL must not contain control characters.");
   }
 
