@@ -783,7 +783,15 @@ describe("SLink hostile-input and serialization hardening", () => {
 
 
     it("rejects detached envelopes with unrelated policy metadata", async () => {
-      const signature = slink.signatureJSON;
+      const signatureJSON = slink.signatureJSON;
+      const allowedSigners = [{
+        signerId: signatureJSON.signerId,
+        keys: signatureJSON.keys.map((entry) => ({ ...entry })),
+      }];
+      const signature = {
+        ...signatureJSON,
+        allowlistHash: MajikSignatureEnvelopeV2.hashAllowlist(allowedSigners).toJSON(),
+      };
       const envelope = MajikSignatureEnvelopeV2.fromJSON({
         version: 2,
         alg: [...slink.algorithms],
@@ -792,10 +800,7 @@ describe("SLink hostile-input and serialization hardening", () => {
           issuerSignerId: signature.signerId,
           signers: {
             mode: "allowlist",
-            allowedSigners: [{
-              signerId: signature.signerId,
-              keys: signature.keys.map((entry) => ({ ...entry })),
-            }],
+            allowedSigners,
           },
           algorithms: { mode: "open" },
         },
