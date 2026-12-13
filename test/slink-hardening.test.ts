@@ -799,7 +799,7 @@ describe("SLink hostile-input and serialization hardening", () => {
           },
           algorithms: { mode: "open" },
         },
-        signatures: [signature.toJSON()],
+        signatures: [signature],
       });
 
       await expect(
