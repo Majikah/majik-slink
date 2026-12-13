@@ -12,6 +12,14 @@ All notable changes to Majik SLink are documented here.
 - Make SLink signature verification and `markVerified()` asynchronous; accept `ExpectedSignerV2` and the legacy MUID V1 public-key descriptor.
 - Preserve SLink record version 2, bundle wrapper version 1, and the `majik-slink-v1:` canonical URL payload.
 
+### Crypto-agile signing profiles
+
+- Export a fixed `DEFAULT_SLINK_SIGNATURE_ALGORITHMS` profile for Ed25519 + ML-DSA-87 and allow callers to select exact namespaced signature KeyIds through `MajikSLink.create()`.
+- Delegate algorithm validation to Majik Signature's handler registry and fail closed for unknown, duplicate, non-signature, reserved, unsupported, unimplemented, or unavailable algorithms.
+- Validate that the unlocked MajikKey contains every selected signing key before signing; expose `algorithms` and `signerId` from the nested Signature V2 record.
+- Add exact-set `requiredAlgorithms` verification policy and coverage for stable ML-DSA/SLH-DSA and explicitly selected experimental Falcon profiles.
+- Preserve SLink record, bundle, and canonical URL version contracts.
+
 ## 1.0.0
 
 ### Developer experience

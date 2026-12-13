@@ -1,6 +1,6 @@
 // ─── Supporting types ─────────────────────────────────────────────────────────
 
-import type { ISODateString } from "@majikah/majik-key";
+import type { ISODateString, KeyId } from "@majikah/majik-key";
 import type {
   MajikSignatureJSON,
   MajikSignatureRecordV2,
@@ -40,6 +40,24 @@ export type SLinkQueryParamsPolicy =
   | { mode: "allowlist"; keys: readonly string[] }
   | { mode: "exclude"; keys: readonly string[] }
   | { mode: "none" };
+
+/** Options for creating and signing a new SLink. */
+export interface MajikSLinkCreateOptions {
+  readonly id?: string;
+  readonly timestamp?: Date;
+  readonly status?: "unverified" | "pending";
+  readonly claimType?: SLinkClaimType;
+  readonly verificationMethod?: SLinkVerificationMethod;
+  readonly queryParams?: SLinkQueryParamsPolicy;
+  /** Exact set of namespaced signature-purpose KeyIds to use. */
+  readonly algorithms?: readonly KeyId[];
+}
+
+/** Verification policy for a SLink's nested Signature V2 record. */
+export interface MajikSLinkVerificationOptions {
+  /** Exact required signature algorithm set; the record must match it completely. */
+  readonly requiredAlgorithms?: readonly KeyId[];
+}
 
 /** Verification status of a MajikSLink. Reference claims cannot enter pending, verified, or failed states. */
 export type SLinkVerificationStatus =

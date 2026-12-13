@@ -82,11 +82,46 @@ The subpath also re-exports the existing lower-level URL helpers: `parseUrlInfo`
 
 URL eligibility means the value is syntactically valid for SLink and resolves to a registered public-suffix domain. It is not ownership verification, an SSRF check, or a guarantee that making a network request to the URL is safe.
 
+## Crypto-agile signing profiles
+
+The package exports `DEFAULT_SLINK_SIGNATURE_ALGORITHMS`, a frozen snapshot of `classic:ed25519` and `pq:ml-dsa-87`. SLink passes this explicit profile to Majik Signature by default; it does not depend on a future change to the dependency's own default.
+
+```typescript
+import { KeyId, MajikKey } from "@majikah/majik-key";
+import {
+  DEFAULT_SLINK_SIGNATURE_ALGORITHMS,
+  MajikSLink,
+} from "@majikah/majik-slink";
+
+const slink = await MajikSLink.create(url, key, userId, muid, {
+  algorithms: [KeyId.ML_DSA_65],
+});
+
+console.log(slink.algorithms); // ["pq:ml-dsa-65"]
+console.log(slink.signerId);  // Majik Key fingerprint
+
+const result = await slink.verify(undefined, {
+  requiredAlgorithms: [KeyId.ML_DSA_65],
+});
+```
+
+`MajikSLinkCreateOptions.algorithms` accepts a readonly array of namespaced `KeyId` values. The array must be non-empty and duplicate-free. SLink delegates resolution to Majik Signature's `resolveSignatureAlgorithms()`; the Signature registry checks Majik Key purpose, status, implementation, and handler availability. KEM, key-agreement, wallet, reserved, unsupported, unimplemented, unknown, and duplicate IDs fail closed. The caller's exact profile is preserved; no default algorithm is appended and no requested algorithm is substituted.
+
+Every selected private key must already be present on the unlocked `MajikKey`. Provision optional keys when creating the account with `MajikKey.create(mnemonic, passphrase, label, { keys })`, or add them through `key.addKeys(ids, mnemonic, passphrase)`. SLink validates the selected key IDs before calling Signature V2 to sign.
+
+The `algorithms` and `signerId` getters are derived from the nested immutable Signature V2 record. The outer SLink JSON schema does not duplicate these fields. The Signature V2 record remains the authoritative source for key IDs and signatures.
+
+`MajikSLinkVerificationOptions.requiredAlgorithms` is an **exact-set policy**. A record passes only when its full algorithm set equals the required set; it is not a subset/minimum requirement. Pass it as the second argument to `slink.verify(expectedSigner?, options?)`, the third argument to `MajikSLink.verifySignature(slink, expectedSigner?, options?)`, or the second argument to `slink.markVerified(expectedSigner?, options?)`. Legacy V1 SLink records retain their historical Ed25519 + ML-DSA-87 signing profile.
+
+Stable SLH-DSA profiles and explicitly selected experimental handlers (such as the registered Falcon Round 3 implementations) are available where Majik Signature exposes them. Experimental status is inherited from the Majik Key registry; SLink does not promote experimental algorithms to stable.
+
+Profile selection does not change SLink record version 2, bundle wrapper version 1, canonical prefix `majik-slink-v1:`, URL hash, or verification-code format.
+
 ## Public methods
 
 | Method | Input | Return | Guarantees |
 |---|---|---|---|
-| `MajikSLink.create(url, key, userId, muid, options?)` | String or URL instance plus optional `queryParams` policy | `Promise<MajikSLink>` | Copies and normalizes the URL input, defaults to signing all query parameters, and binds the resolved policy and selected entries |
+| `MajikSLink.create(url, key, userId, muid, options?)` | String or URL instance plus optional query policy and `algorithms` KeyIds | `Promise<MajikSLink>` | Copies and normalizes the URL input, validates the exact selected signature profile and key availability, then binds the query policy and selected entries |
 | `MajikSLink.generateChallenge(url, policy?)` | String or URL instance plus optional query policy | `Promise<SLinkCodePreview \| null>` | Preview hash/code uses the same normalized URL and policy-aware canonicalization |
 | `slink.toJSON()` | — | `MajikSLinkJSON` | Full detached JSON snapshot |
 | `MajikSLink.fromJSON(input)` | Unknown full-record input | `MajikSLink` | Exact schema, data-only object graph, bounds, URL metadata and signature-structure validation |
@@ -96,7 +131,7 @@ URL eligibility means the value is syntactically valid for SLink and resolves to
 | `MajikSLink.fromBundle(compact, artifact)` | Compact record and FileLike | `Promise<MajikSLink>` | Same validation as bundle overload |
 | `slink.serialize()` | — | Base64 string | Full JSON transport using canonical padded Base64 |
 | `MajikSLink.deserialize(base64)` | Base64 string | `MajikSLink` | Encoded-size cap, canonical Base64, fatal UTF-8, bounded JSON preflight and full-schema validation |
-| `await slink.verify(expectedSigner?)` | Optional `ExpectedSignerV2` or legacy V1 key descriptor | `Promise<VerificationResultV2>` | Verifies the signature over the canonical URL; embedded V2 keys are used if none are supplied |
+| `await slink.verify(expectedSigner?, options?)` | Optional `ExpectedSignerV2` or legacy V1 key descriptor and `MajikSLinkVerificationOptions` | `Promise<VerificationResultV2>` | Verifies the canonical URL; embedded keys are used by default and `requiredAlgorithms` can require an exact profile |
 
 ### Recommended persistence flow
 
@@ -150,7 +185,7 @@ These checks reduce parser and resource-exhaustion attack surface. They do not g
 ## Defensive-copy and mutability contract
 
 - The public SLink instance is frozen.
-- SLink status changes are performed only through the explicit `markPending()`, `markVerified()`, `markFailed()`, and `markSignatureInvalid()` methods. `create()` can only initialize as `unverified` or `pending`; `await markVerified(expectedSigner?)` refuses reference claims and requires a valid Signature V2 record plus matching hash/code. Pass MUID-authenticated algorithm-tagged keys when signer identity matters; otherwise it verifies against embedded keys only. Reference claims cannot enter pending or failed challenge states.
+- SLink status changes are performed only through the explicit `markPending()`, `markVerified()`, `markFailed()`, and `markSignatureInvalid()` methods. `create()` can only initialize as `unverified` or `pending`; `await markVerified(expectedSigner?, options?)` refuses reference claims and requires a valid Signature V2 record plus matching hash/code. Pass MUID-authenticated algorithm-tagged keys when signer identity matters; otherwise it verifies against embedded keys only. The optional required-algorithm policy must match the exact signature profile. Reference claims cannot enter pending or failed challenge states.
 - A verified record must have a non-null `verified_at`; reference claims cannot have verified status.
 - `timestamp` and `verifiedAt` return new Date instances.
 - `signature` returns an independent `MajikSignatureRecordV2` instance.
@@ -171,7 +206,7 @@ Query names are matched case-sensitively after WHATWG `URLSearchParams` decoding
 
 This is not proof that the embedded keys belong to the claimed MUID. The SLink signature authenticates the canonical URL payload and its signed timestamp; fields such as id, user_id, muid, source, claim_type, verification_method, status, and verified_at are application/database metadata and are not bound by that URL signature. Protect these fields with server-side authorization and database policies. In particular, never treat a client-supplied status of verified as proof that an ownership challenge was completed.
 
-Authenticate the key-to-MUID relationship through a trusted MUID source and supply an `ExpectedSignerV2` descriptor to `verify()` when identity authenticity matters. The legacy V1 MUID public-key descriptor is also accepted and normalized to its Ed25519 and ML-DSA-87 KeyIds. Independently perform DNS TXT or page-content challenge verification for ownership/attribution claims. Embedded public keys prove cryptographic consistency, not real-world identity or control of a URL.
+Authenticate the key-to-MUID relationship through a trusted MUID source and supply an `ExpectedSignerV2` descriptor to `verify()` when identity authenticity matters. The legacy V1 MUID public-key descriptor is also accepted and normalized to its Ed25519 and ML-DSA-87 KeyIds. For alternate profiles, ensure the trusted descriptor contains the exact algorithm-tagged public keys. Use `requiredAlgorithms` when an application policy demands one exact profile. Independently perform DNS TXT or page-content challenge verification for ownership/attribution claims. Embedded public keys prove cryptographic consistency, not real-world identity or control of a URL.
 
 ## Runtime and CI
 

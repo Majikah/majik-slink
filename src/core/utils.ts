@@ -149,11 +149,6 @@ export function assertUnlockedKey(key: MajikKey): void {
       "MajikKey is locked. Call unlock() before creating a MajikSLink.",
     );
   }
-  if (!(key as MajikKey).hasSigningKeys) {
-    throw new MajikSLinkSigningError(
-      "MajikKey has no signing keys. Re-import via importFromMnemonicBackup() to enable signing.",
-    );
-  }
 }
 
 // ─── URL normalisation ────────────────────────────────────────────────────────

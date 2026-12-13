@@ -18,21 +18,23 @@ This checklist is the execution tracker for MAJIK_SLINK_MASTERPLAN.md. Update it
 - [x] Update README, API reference, and changelog.
 - [x] Add the master plan and forward checklist.
 - [x] Add regression coverage for V1 JSON and detached-artifact migration.
-- [ ] Confirm CI, typecheck, tests, build, and npm pack checks pass.
-- [ ] Review PR diff and merge.
+- [x] Confirm CI, typecheck, tests, build, and npm pack checks pass.
+- [x] Review PR diff and merge (PR #6 merged).
 
 ## PR 2 — Crypto-agile signing profiles
 
-- [ ] Export DEFAULT_SLINK_SIGNATURE_ALGORITHMS as the explicit Ed25519 + ML-DSA-87 profile.
-- [ ] Add algorithms?: readonly KeyId[] to SLink creation options.
-- [ ] Delegate algorithm resolution to Majik Signature's registry.
-- [ ] Reject unknown, duplicate, reserved, unsupported, unimplemented, KEM, key-agreement, and wallet IDs.
-- [ ] Validate that MajikKey contains every selected signing key before signing.
-- [ ] Ensure explicit profiles are used exactly as requested, without fallback or added algorithms.
-- [ ] Expose algorithms and signerId convenience getters from the nested V2 record.
-- [ ] Add required-algorithm verification policy.
-- [ ] Test stable, SLH-DSA, and explicitly experimental algorithms where supported.
-- [ ] Keep the default hybrid profile stable and unchanged.
+- [x] Export DEFAULT_SLINK_SIGNATURE_ALGORITHMS as the explicit Ed25519 + ML-DSA-87 profile.
+- [x] Add algorithms?: readonly KeyId[] to SLink creation options.
+- [x] Delegate algorithm resolution to Majik Signature's registry.
+- [x] Reject unknown, duplicate, reserved, unsupported, unimplemented, KEM, key-agreement, and wallet IDs.
+- [x] Validate that MajikKey contains every selected signing key before signing.
+- [x] Ensure explicit profiles are used exactly as requested, without fallback or added algorithms.
+- [x] Expose algorithms and signerId convenience getters from the nested V2 record.
+- [x] Add exact-set required-algorithm verification policy.
+- [x] Test stable ML-DSA/SLH-DSA and explicitly experimental Falcon profiles.
+- [x] Keep the default hybrid profile stable and unchanged.
+- [x] Confirm CI, typecheck, tests, build, and npm pack checks pass on Node.js 22.12.0 and 24.
+- [ ] Review PR diff and merge.
 
 ## PR 3 — Serialization and security hardening
 

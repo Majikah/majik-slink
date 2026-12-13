@@ -3,7 +3,7 @@
  */
 
 import type { MajikKey } from "@majikah/majik-key";
-import { KeyId } from "@majikah/majik-key";
+import { KeyId, type KeyId as MajikKeyId } from "@majikah/majik-key";
 import { sha256 } from "@noble/hashes/sha2.js";
 import {
   MajikSignature,
@@ -14,10 +14,14 @@ import {
   type FileLike,
   type MajikSignerPublicKeys,
   type VerificationResultV2,
+  resolveSignatureAlgorithms,
+  signatureAlgorithmIds,
   bytesToBase64,
 } from "@majikah/majik-signature";
 import {
   MajikSLinkConstructorOptions,
+  MajikSLinkCreateOptions,
+  MajikSLinkVerificationOptions,
   MajikSLinkJSON,
   MajikSLinkBundle,
   MajikSLinkCompactJSON,
@@ -38,6 +42,7 @@ import {
 } from "./core/errors.js";
 import {
   CODE_HEX_LENGTH, CODE_PREFIX, SLINK_VERSION,
+  DEFAULT_SLINK_SIGNATURE_ALGORITHMS,
   MAX_SLINK_IDENTIFIER_CHARS, MAX_SLINK_JSON_BYTES,
   MAX_SLINK_JSON_BASE64_CHARS, MAX_SLINK_MJKSIG_BYTES,
   MAX_SLINK_URL_CHARS,
@@ -64,6 +69,22 @@ import {
 const CONSTRUCTOR_TOKEN = Symbol("MajikSLink.internal-constructor");
 
 type SLinkVerificationKeys = MajikSignerPublicKeys | ExpectedSignerV2;
+
+/** Resolve an explicit profile through Majik Signature's authoritative registry. */
+function resolveSLinkSignatureAlgorithms(
+  requested?: readonly MajikKeyId[],
+): readonly MajikKeyId[] {
+  try {
+    return signatureAlgorithmIds(
+      resolveSignatureAlgorithms(requested ?? DEFAULT_SLINK_SIGNATURE_ALGORITHMS),
+    );
+  } catch (error) {
+    throw new MajikSLinkValidationError(
+      "algorithms must be a non-empty, duplicate-free set of implemented signature-purpose KeyIds.",
+      error,
+    );
+  }
+}
 
 /** Convert legacy MUID V1 keys to the algorithm-tagged Signature V2 trust model. */
 function normalizeExpectedSigner(
@@ -422,6 +443,16 @@ export class MajikSLink {
     return MajikSignatureRecordV2.fromJSON(this.#signature.toJSON());
   }
 
+  /** Namespaced signature algorithms committed by this SLink's Signature V2 record. */
+  get algorithms(): readonly MajikKeyId[] {
+    return Object.freeze([...this.#signature.algorithms]);
+  }
+
+  /** Majik Key fingerprint of the signer recorded by the nested signature. */
+  get signerId(): string {
+    return this.#signature.signerId;
+  }
+
   /** Return a detached JSON snapshot of the complete signature record. */
   get signatureJSON() {
     const snapshot = cloneSafeJsonObject(
@@ -509,20 +540,23 @@ export class MajikSLink {
     key: MajikKey,
     userId: string,
     muid: string,
-    options?: {
-      id?: string;
-      timestamp?: Date;
-      status?: "unverified" | "pending";
-      claimType?: SLinkClaimType; // defaults to "ownership"
-      verificationMethod?: SLinkVerificationMethod; // defaults by claim type
-      queryParams?: SLinkQueryParamsPolicy; // defaults to { mode: "all" }
-    },
+    options?: MajikSLinkCreateOptions,
   ): Promise<MajikSLink> {
     // ── Validate and normalize inputs ───────────────────────────────────
     assertNonEmptyString(userId, "userId");
     assertNonEmptyString(muid, "Majik Universal ID");
     assertMajikKey(key);
     assertUnlockedKey(key);
+
+    // Resolve and freeze the exact requested profile before touching signing keys.
+    const algorithms = resolveSLinkSignatureAlgorithms(options?.algorithms);
+    const missingAlgorithms = key.missingKeys(algorithms);
+    if (missingAlgorithms.length > 0) {
+      throw new MajikSLinkSigningError(
+        "MajikKey is missing required signing key(s): " + missingAlgorithms.join(", ") +
+          ". Provision these KeyIds before creating an SLink with this profile.",
+      );
+    }
 
     const parsedUrl = parseSLinkUrl(rawUrl);
     const normalizedUrl = parsedUrl.normalizedUrl;
@@ -608,6 +642,7 @@ export class MajikSLink {
       signature = await MajikSignature.sign(canonical, key, {
         contentType: "majik-slink/url",
         timestamp: ts.toISOString(),
+        algorithms,
       });
     } catch (err) {
       throw new MajikSLinkSigningError(
@@ -706,10 +741,11 @@ export class MajikSLink {
   static verifySignature(
     slink: MajikSLink | MajikSLinkJSON,
     publicKeys?: SLinkVerificationKeys,
+    options?: MajikSLinkVerificationOptions,
   ): Promise<VerificationResultV2> {
     const instance =
       slink instanceof MajikSLink ? slink : MajikSLink.fromJSON(slink);
-    return instance.verify(publicKeys);
+    return instance.verify(publicKeys, options);
   }
 
   /**
@@ -722,6 +758,7 @@ export class MajikSLink {
    */
   async verify(
     publicKeys?: SLinkVerificationKeys,
+    options?: MajikSLinkVerificationOptions,
   ): Promise<VerificationResultV2> {
     const urlInfo = parseUrlInfo(this._url)!;
     const canonical = buildCanonical(
@@ -735,11 +772,15 @@ export class MajikSLink {
     const expectedSigner =
       normalizeExpectedSigner(publicKeys) ??
       embeddedExpectedSigner(this.#signature);
+    const requiredAlgorithms = options?.requiredAlgorithms === undefined
+      ? undefined
+      : resolveSLinkSignatureAlgorithms(options.requiredAlgorithms);
 
     const signatureResult = await MajikSignature.verify(
       canonical,
       this.#signature,
       expectedSigner,
+      requiredAlgorithms === undefined ? undefined : { requiredAlgorithms },
     );
     if (!signatureResult.valid) return signatureResult;
 
@@ -768,13 +809,16 @@ export class MajikSLink {
    * Pass MUID-authenticated public keys when signer identity must be trusted;
    * omitting them verifies only against the self-contained embedded keys.
    */
-  async markVerified(publicKeys?: SLinkVerificationKeys): Promise<this> {
+  async markVerified(
+    publicKeys?: SLinkVerificationKeys,
+    options?: MajikSLinkVerificationOptions,
+  ): Promise<this> {
     if (this._claim_type === "reference") {
       throw new MajikSLinkValidationError(
         "Reference claims cannot be marked verified because they have no independent verification method.",
       );
     }
-    const verification = await this.verify(publicKeys);
+    const verification = await this.verify(publicKeys, options);
     if (!verification.valid) {
       throw new MajikSLinkValidationError(
         "Cannot mark an SLink verified until its signature and canonical hash are valid.",

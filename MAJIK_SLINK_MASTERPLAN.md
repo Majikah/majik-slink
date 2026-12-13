@@ -7,7 +7,7 @@
 
 Evolve Majik SLink into a version-aware, crypto-agile URL identity and ownership-attestation protocol. SLink owns URL identity, canonicalization, claim semantics, challenge workflows, and application-level signing-profile policy. Cryptographic algorithms and key identity remain delegated to Majik Signature and Majik Key.
 
-The default signing profile remains **Ed25519 + ML-DSA-87**. Alternative registered signature profiles will be explicitly selectable in a later PR.
+The default signing profile remains **Ed25519 + ML-DSA-87**. Alternative registered signature profiles are explicitly selectable through SLink creation options and delegated to the Majik Signature registry.
 
 ## 2. Responsibility boundaries
 
@@ -52,7 +52,7 @@ The default profile is the sorted set:
 - classic:ed25519
 - pq:ml-dsa-87
 
-The planned public signing option is algorithms?: readonly KeyId[] on MajikSLink.create(). Resolve it through Majik Signature's registry. The exported SLink default constant should be a fixed snapshot of the default pair, not an implicit dependency on a future Majik Signature default.
+The public signing option is algorithms?: readonly KeyId[] on MajikSLink.create(). Resolve it through Majik Signature's registry. DEFAULT_SLINK_SIGNATURE_ALGORITHMS is a fixed snapshot of the default pair, not an implicit dependency on a future Majik Signature default.
 
 The V2 record's keys[].id and signatures[].alg are authoritative. The outer SLink JSON should not duplicate algorithm lists unless a later protocol requirement demonstrates a need. Convenience getters such as algorithms and signerId should derive from the nested immutable record.
 
@@ -64,7 +64,7 @@ Experimental algorithms require explicit selection and must be labelled experime
 - Trusted V2 signer input uses ExpectedSignerV2 containing a signer fingerprint and algorithm-indexed public keys.
 - The legacy MUID V1 descriptor may be normalized to Ed25519 and ML-DSA-87 KeyIds for historical default-profile compatibility.
 - Standalone verification uses public keys embedded in the immutable record.
-- Trusted verification compares the signer identity and complete required key set. Later APIs may expose requiredAlgorithms for application policy.
+- Trusted verification compares the signer identity and complete required key set. The optional requiredAlgorithms policy enforces exact algorithm-set equality.
 - MUID resolution must return trusted descriptors for exact KeyIds; it must not infer a signing key from a fingerprint alone.
 - DNS TXT and page-content challenges remain separate from cryptographic verification.
 
@@ -85,9 +85,9 @@ Experimental algorithms require explicit selection and must be labelled experime
 
 Upgrade Majik Key and Majik Signature dependencies; write immutable Signature V2 records and V2 MJKSIG envelopes; make verification and verified-state transitions asynchronous; accept legacy V1 signature JSON and detached artifacts without re-signing; update tests and API documentation.
 
-### PR 2 — Crypto-agile signing profiles
+### PR 2 — Crypto-agile signing profiles (implemented in this PR)
 
-Add the exported default profile constant and configurable namespaced KeyIds; resolve only registered signature handlers; validate selected keys by purpose, status, availability, and key presence; expose algorithm/signer metadata; support trusted V2 descriptors and required-algorithm policy end to end.
+Export the fixed default profile constant and configurable namespaced KeyIds; resolve only registered signature handlers; validate selected keys by purpose, status, availability, and key presence; expose algorithm/signer metadata; support trusted V2 descriptors and exact required-algorithm policy end to end. Test stable SLH-DSA and explicitly selected experimental Falcon profiles. No outer SLink schema or canonical-payload change is introduced.
 
 ### PR 3 — Serialization and security hardening
 
