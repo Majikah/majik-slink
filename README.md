@@ -1,11 +1,21 @@
 # Majik SLink
 
-[![npm](https://img.shields.io/npm/v/@majikah/majik-slink)](https://www.npmjs.com/package/@majikah/majik-slink)
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Developed by Zelijah](https://img.shields.io/badge/Developed%20by-Zelijah-red?logo=github&logoColor=white&style=for-the-badge)](https://thezelijah.world) ![GitHub Sponsors](https://img.shields.io/github/sponsors/jedlsf?style=for-the-badge&label=Sponsors&link=https%3A%2F%2Fgithub.com%2Fsponsors%2Fjedlsf)
+
+![npm](https://img.shields.io/npm/v/@majikah/majik-slink) ![npm downloads](https://img.shields.io/npm/dm/@majikah/majik-slink) [![Socket Badge](https://badge.socket.dev/npm/package/@majikah/majik-slink)](https://badge.socket.dev/npm/package/@majikah/majik-slink) [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0) ![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue)
+
+[![IANA MJKSIG](https://img.shields.io/badge/IANA-vnd.majikah.mjksig-green?style=for-the-badge)](https://www.iana.org/assignments/media-types/application/vnd.majikah.mjksig)
 
 **Majik SLink** is a TypeScript library for creating URL attestations signed by a MajikKey and verifying their cryptographic integrity. It defines deterministic URL canonicalization, signed query-parameter policies, claim metadata, crypto-agile Signature V2 profiles, and a compact-record plus detached-artifact persistence format.
 
 A valid SLink signature proves that the selected signing keys signed the canonical URL payload. It does **not**, by itself, prove that the signer controls the URL, that a MUID belongs to that signer, or that a DNS/page challenge was completed. Applications must perform those external trust checks.
+
+
+
+[![Click here for the full API reference](https://img.shields.io/badge/Click_here_for_the_full_API_reference-EA7F05?style=for-the-badge)](./API_REFERENCE.md)
+
+
+---
 
 ## At a glance
 
@@ -177,10 +187,30 @@ const anyAbsoluteUrl = toURL("https://example.com");
 - [API Reference](API_REFERENCE.md) — public methods, types, serialization contracts, limits, trust model, migration, and security behavior.
 - [Changelog](CHANGELOG.md) — release history and changes.
 
+## Contributing
+
+If you want to contribute or help extend support to more platforms or file formats, reach out via email. All contributions are welcome!
+
+---
+
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](LICENSE) — free for personal and commercial use.
 
-## Project
+---
 
-Developed by [Zelijah](https://www.thezelijah.world) · [Majikah Solutions](https://majikah.solutions) · [GitHub](https://github.com/Majikah/majik-slink)
+## Author
+
+Developed by **Josef Elijah Fabian (Zelijah)** | [Majikah Solutions OPC](https://majikah.solutions/about)
+
+**Developer**: [Josef Elijah Fabian](https://github.com/jedlsf)
+**GitHub**: [https://github.com/Majikah](https://github.com/Majikah)
+**Project Repository**: [https://github.com/Majikah/majik-signature](https://github.com/Majikah/majik-slink)
+
+---
+
+## Contact
+
+- **Business Email**: [business@majikah.solutions](mailto:business@majikah.solutions)
+- **Official Website**: [https://www.thezelijah.world](https://www.thezelijah.world)
+- **Majikah Ecosystem**: [https://majikah.solutions](https://majikah.solutions)
