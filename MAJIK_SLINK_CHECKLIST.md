@@ -53,16 +53,17 @@ This checklist is the execution tracker for MAJIK_SLINK_MASTERPLAN.md. Update it
 
 ## PR 4 — Final adversarial security hardening
 
-- [ ] Bound URL query-entry counts and reject decoded query control characters.
-- [ ] Snapshot create/verify options through own data descriptors; reject getters, symbols, custom prototypes, and undeclared options.
-- [ ] Harden expected-signer normalization and bound/copy legacy public-key byte arrays.
-- [ ] Require genuine MajikKey private-brand validation; reject forged instances.
-- [ ] Use native URL and binary accessors; snapshot binary input before asynchronous parsing.
-- [ ] Reject polluted Object.prototype at SLink JSON ingress.
-- [ ] Downgrade persisted verified status on untrusted JSON/bundle hydration.
-- [ ] Clear verified_at when state transitions away from verified.
-- [ ] Add deterministic seeded mutation fuzz tests for canonical URL, signature bytes, and timestamp tampering.
-- [ ] Run Node 22.12 and Node 24 CI; typecheck, lint, tests, build, and npm pack --dry-run.
+- [x] Bound URL query-entry counts and reject decoded query control characters.
+- [x] Snapshot create/verify options through own data descriptors; reject getters, symbols, custom prototypes, and undeclared options.
+- [x] Harden expected-signer normalization and bound/copy legacy public-key byte arrays.
+- [x] Require genuine MajikKey private-brand validation; reject forged instances.
+- [x] Use native URL and binary accessors; snapshot binary input before asynchronous parsing.
+- [x] Reject polluted Object.prototype at SLink JSON ingress.
+- [x] Document and test that outer user_id/MUID values are routing metadata; require authenticated MUID key resolution for identity trust.
+- [x] Downgrade persisted verified status on untrusted JSON/bundle hydration.
+- [x] Clear verified_at when state transitions away from verified.
+- [x] Add deterministic seeded mutation fuzz tests for canonical URL, signature bytes, and timestamp tampering.
+- [x] Run Node 22.12 and Node 24 CI; typecheck, lint, tests, build, and npm pack --dry-run.
 - [ ] Review PR diff and merge.
 
 ## PR 5 — Documentation, parity, and release readiness

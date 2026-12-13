@@ -93,7 +93,7 @@ Export the fixed default profile constant and configurable namespaced KeyIds; re
 
 Set bounded 1 MiB JSON and MJKSIG ceilings with measured profile headroom while remaining below the upstream 16 MiB Signature parser cap; reject unrelated envelope metadata in SLink artifacts; add algorithm-set substitution, key mismatch, unknown ID, reserved ID, KEM rejection, duplicate ID, missing private key, malformed CBOR, tampering, profile-aware budget, and JSON/Base64/detached-CBOR round-trip tests. Majik Signature remains the authority for signature-record structure and CBOR decoding; SLink adds only its application-specific envelope constraints.
 
-### PR 4 — Final adversarial security hardening
+### PR 4 — Final adversarial security hardening (implemented in PR #9; merge pending)
 
 Complete one final SLink-specific security pass without duplicating cryptographic and container tests already owned by Majik Key and Majik Signature:
 
