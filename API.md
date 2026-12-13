@@ -150,8 +150,8 @@ The SLink-specific limits are exported from the package entry point:
 
 | Constant | Value |
 |---|---:|
-| `MAX_SLINK_JSON_BYTES` | 262,144 bytes (256 KiB) |
-| `MAX_SLINK_MJKSIG_BYTES` | 262,144 bytes (256 KiB, complete artifact) |
+| `MAX_SLINK_JSON_BYTES` | 1,048,576 bytes (1 MiB) |
+| `MAX_SLINK_MJKSIG_BYTES` | 1,048,576 bytes (1 MiB, complete artifact) |
 | `MAX_SLINK_URL_CHARS` | 8,192 UTF-16 code units |
 | `MAX_SLINK_IDENTIFIER_CHARS` | 256 UTF-16 code units |
 | `MAX_SLINK_JSON_DEPTH` | 16 |
@@ -178,6 +178,7 @@ Binary ingress:
 - Accepts only Blob/File, Uint8Array, or ArrayBuffer.
 - Rejects empty and over-limit artifacts before reading/copying.
 - Copies byte-array and ArrayBuffer input before passing it to the MJKSIG parser.
+- Requires the normalized envelope to contain only `version`, `alg`, and one `signatures` entry; unrelated envelope policies, seals, chain anchors, and file-version metadata are rejected.
 - Relies on the Majik Signature container parser for binary framing, supported container versions, CBOR structural validation, and trailing-data rejection.
 
 These checks reduce parser and resource-exhaustion attack surface. They do not guarantee that an application is secure if it uses the parsed URL to make network requests; applications must independently prevent SSRF, enforce safe redirect handling, resolve and filter destination IPs, and apply network timeouts.

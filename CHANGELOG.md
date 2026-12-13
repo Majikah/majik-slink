@@ -20,6 +20,13 @@ All notable changes to Majik SLink are documented here.
 - Add exact-set `requiredAlgorithms` verification policy and coverage for stable ML-DSA/SLH-DSA and explicitly selected experimental Falcon profiles.
 - Preserve SLink record, bundle, and canonical URL version contracts.
 
+### Serialization and security hardening
+
+- Increase SLink JSON and detached MJKSIG ingress ceilings to 1 MiB so the complete set of currently registered signature profiles fits, while remaining bounded below Majik Signature's 16 MiB parser ceiling.
+- Reject detached envelopes containing unrelated policy, seal, chain-anchor, or file-version metadata; SLink artifacts now accept only the single-signature envelope shape SLink itself persists.
+- Add regression coverage for same-size algorithm-ID substitution, invalid/duplicate algorithm IDs, mismatched public keys, malformed CBOR top-level data, profile-aware size budgets, and full JSON/Base64/detached-CBOR round-trips.
+- Preserve the existing SLink record, bundle, and canonical URL versions and retain strict over-limit rejection.
+
 ## 1.0.0
 
 ### Developer experience

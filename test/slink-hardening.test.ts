@@ -3,6 +3,8 @@ import type { MajikKey } from "@majikah/majik-key";
 import {
   MajikSignature,
   MajikSignatureEnvelopeV2,
+  knownSignatureAlgorithms,
+  type SignatureByteLength,
   MJKSIG_CBOR_VERSION,
   MJKSIG_HEADER_LEN,
   MJKSIG_MAGIC,
@@ -12,6 +14,7 @@ import { MajikSLink } from "../src/majik-slink";
 import {
   MAX_SLINK_IDENTIFIER_CHARS,
   MAX_SLINK_JSON_BYTES,
+  MAX_SLINK_JSON_BASE64_CHARS,
   MAX_SLINK_MJKSIG_BYTES,
   MAX_SLINK_URL_CHARS,
 } from "../src/core/constants";
@@ -46,6 +49,14 @@ function appendByte(input: Uint8Array, value = 0): Uint8Array {
   return output;
 }
 
+function maximumConstraintBytes(constraint: SignatureByteLength): number {
+  return typeof constraint === "number" ? constraint : constraint.max;
+}
+
+function base64CharacterLength(bytes: number): number {
+  return Math.ceil(bytes / 3) * 4;
+}
+
 describe("SLink hostile-input and serialization hardening", () => {
   let key: MajikKey;
   let keyB: MajikKey;
@@ -67,6 +78,41 @@ describe("SLink hostile-input and serialization hardening", () => {
     bundle = slink.toBundle();
     artifactBytes = new Uint8Array(await bundle.mjksig.arrayBuffer());
   }, 120000);
+
+
+  describe("profile-aware serialization budgets", () => {
+    it("bounds the complete registered profile with measured headroom", () => {
+      const handlers = knownSignatureAlgorithms();
+      const rawProfileBytes = handlers.reduce(
+        (total, handler) =>
+          total +
+          maximumConstraintBytes(handler.sizes.publicKey) +
+          maximumConstraintBytes(handler.sizes.signature),
+        0,
+      );
+      const jsonProfileBytes = handlers.reduce(
+        (total, handler) =>
+          total +
+          base64CharacterLength(maximumConstraintBytes(handler.sizes.publicKey)) +
+          base64CharacterLength(maximumConstraintBytes(handler.sizes.signature)) +
+          192,
+        128 * 1024,
+      );
+
+      // Current profile capacity plus a fixed reserve for record metadata and
+      // bounded nested TSA data. These limits remain far below the 16 MiB
+      // Majik Signature parser ceiling.
+      expect(MAX_SLINK_MJKSIG_BYTES).toBeGreaterThanOrEqual(
+        rawProfileBytes + 128 * 1024,
+      );
+      expect(MAX_SLINK_JSON_BYTES).toBeGreaterThanOrEqual(jsonProfileBytes);
+      expect(MAX_SLINK_JSON_BASE64_CHARS).toBe(
+        Math.ceil(MAX_SLINK_JSON_BYTES / 3) * 4,
+      );
+      expect(MAX_SLINK_MJKSIG_BYTES).toBeLessThan(16 * 1024 * 1024);
+      expect(MAX_SLINK_JSON_BYTES).toBeLessThan(16 * 1024 * 1024);
+    });
+  });
 
   describe("strict full and compact JSON schemas", () => {
     it("accepts the exact full and compact record contracts", async () => {
@@ -686,6 +732,12 @@ describe("SLink hostile-input and serialization hardening", () => {
         return bytes;
       }],
       ["truncated CBOR document", () => makeContainer(MJKSIG_CBOR_VERSION, new Uint8Array([0xff]))],
+      ["multiple CBOR top-level items", () => {
+        const payload = artifactBytes.subarray(MJKSIG_HEADER_LEN);
+        return makeContainer(MJKSIG_CBOR_VERSION, appendByte(payload, 0x00));
+      }],
+      ["CBOR map without an envelope schema", () =>
+        makeContainer(MJKSIG_CBOR_VERSION, new Uint8Array([0xa0]))],
     ] as const)("rejects %s", async (_label, makeMalformed) => {
       const malformed = makeMalformed();
       await expect(
@@ -727,6 +779,32 @@ describe("SLink hostile-input and serialization hardening", () => {
       await expect(
         MajikSLink.fromBundle(changedCompact, bundle.mjksig),
       ).rejects.toThrow(/hash or verification code/i);
+    });
+
+
+    it("rejects detached envelopes with unrelated policy metadata", async () => {
+      const signature = slink.signatureJSON;
+      const envelope = MajikSignatureEnvelopeV2.fromJSON({
+        version: 2,
+        alg: [...signature.algorithms],
+        policy: {
+          version: 0,
+          issuerSignerId: signature.signerId,
+          signers: {
+            mode: "allowlist",
+            allowedSigners: [{
+              signerId: signature.signerId,
+              keys: signature.keys.map((entry) => ({ ...entry })),
+            }],
+          },
+          algorithms: { mode: "open" },
+        },
+        signatures: [signature.toJSON()],
+      });
+
+      await expect(
+        MajikSLink.fromBundle(compact, envelope.toMJKSIG()),
+      ).rejects.toThrow(/envelope-level policy/i);
     });
 
     it("rejects artifacts with multiple signatures", async () => {
