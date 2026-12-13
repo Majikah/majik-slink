@@ -1,0 +1,59 @@
+# Majik SLink — Upgrade Checklist
+
+This checklist is the execution tracker for MAJIK_SLINK_MASTERPLAN.md. Update it in each SLink upgrade PR.
+
+## PR 1 — Majik Signature V2 migration
+
+- [x] Upgrade @majikah/majik-signature to 2.2.0.
+- [x] Upgrade @majikah/majik-key to 1.4.0.
+- [x] Align direct @noble/hashes dependency with the current crypto package baseline.
+- [x] Make V2 immutable signature records the SLink runtime model.
+- [x] Write detached MJKSIG V2 CBOR envelopes.
+- [x] Read and normalize legacy V1 signature JSON without re-signing.
+- [x] Read legacy MJKSIG artifacts through the V2 envelope compatibility reader.
+- [x] Preserve SLink record v2, bundle wrapper v1, and majik-slink-v1: canonical payload semantics.
+- [x] Make verify(), verifySignature(), and markVerified() asynchronous.
+- [x] Accept ExpectedSignerV2 verification descriptors.
+- [x] Preserve compatibility with the legacy MUID Ed25519 + ML-DSA-87 public-key descriptor.
+- [x] Update README, API reference, and changelog.
+- [x] Add the master plan and forward checklist.
+- [x] Add regression coverage for V1 JSON and detached-artifact migration.
+- [ ] Confirm CI, typecheck, tests, build, and npm pack checks pass.
+- [ ] Review PR diff and merge.
+
+## PR 2 — Crypto-agile signing profiles
+
+- [ ] Export DEFAULT_SLINK_SIGNATURE_ALGORITHMS as the explicit Ed25519 + ML-DSA-87 profile.
+- [ ] Add algorithms?: readonly KeyId[] to SLink creation options.
+- [ ] Delegate algorithm resolution to Majik Signature's registry.
+- [ ] Reject unknown, duplicate, reserved, unsupported, unimplemented, KEM, key-agreement, and wallet IDs.
+- [ ] Validate that MajikKey contains every selected signing key before signing.
+- [ ] Ensure explicit profiles are used exactly as requested, without fallback or added algorithms.
+- [ ] Expose algorithms and signerId convenience getters from the nested V2 record.
+- [ ] Add required-algorithm verification policy.
+- [ ] Test stable, SLH-DSA, and explicitly experimental algorithms where supported.
+- [ ] Keep the default hybrid profile stable and unchanged.
+
+## PR 3 — Serialization and security hardening
+
+- [ ] Review JSON and MJKSIG size ceilings against permitted signature sizes.
+- [ ] Keep ceilings strict and reject oversized artifacts before expensive parsing.
+- [ ] Add malformed signature-record and malformed CBOR tests.
+- [ ] Add algorithm/key-ID substitution and mismatched public-key tests.
+- [ ] Add missing-key and unsupported-algorithm tests.
+- [ ] Add requiredAlgorithms policy enforcement tests.
+- [ ] Add full JSON, compact JSON, Base64, and detached bundle round-trips for each supported profile.
+- [ ] Confirm verification code and canonical URL hashes remain independent of signing profile.
+- [ ] Review defensive-copy, mutation, accessors, prototypes, nesting, and size-limit behavior.
+
+## PR 4 — Documentation, parity, and release readiness
+
+- [ ] Complete algorithm-profile documentation and examples.
+- [ ] Complete the V1-to-V2 migration guide and compatibility matrix.
+- [ ] Update API reference and exported package types.
+- [ ] Update README, changelog, and release notes.
+- [ ] Verify package-lock consistency with dependency manifests.
+- [ ] Run Node 22.12 and Node 24 CI.
+- [ ] Run typecheck, lint, full tests, build, and npm pack --dry-run.
+- [ ] Review crypto-agility and compatibility invariants in the master plan.
+- [ ] Prepare and publish SLink 2.0.0 after merge approval.

@@ -2,9 +2,13 @@
 
 import type { ISODateString } from "@majikah/majik-key";
 import type {
-  MajikSignature,
   MajikSignatureJSON,
+  MajikSignatureRecordV2,
+  MajikSignatureV2JSON,
 } from "@majikah/majik-signature";
+
+/** Signature JSON accepted at the SLink persistence boundary. V1 is read-only compatibility. */
+export type SLinkSignatureJSON = MajikSignatureJSON | MajikSignatureV2JSON;
 
 /**
  * What kind of relationship the user claims to have with this URL.
@@ -75,8 +79,8 @@ export interface MajikSLinkJSON {
   timestamp: ISODateString;
   /** ISO timestamp of the last verification attempt, or null */
   verified_at: ISODateString | null;
-  /** Complete self-contained hybrid signature record, including public keys. */
-  signature: MajikSignatureJSON;
+  /** Complete self-contained signature record. Legacy V1 records are accepted on input. */
+  signature: SLinkSignatureJSON;
 }
 
 /**
@@ -160,6 +164,6 @@ export interface MajikSLinkConstructorOptions {
   verification_method?: SLinkVerificationMethod;
   status: SLinkVerificationStatus;
   verified_at: Date | null;
-  signature: MajikSignature;
+  signature: MajikSignatureRecordV2;
   timestamp: Date;
 }

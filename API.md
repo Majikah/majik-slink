@@ -27,7 +27,7 @@ The query-policy addition deliberately retains the existing `majik-slink-v1:` pr
 - `v_code`: `majik-slink:` plus the first 32 hash characters
 - `source`, `claim_type`, `verification_method`, `status`: validated enum fields; source must match recognized platforms derived from the registered domain; unrecognized domains may use website or other
 - `timestamp`, `verified_at`: canonical ISO-8601 UTC strings; `verified_at` records the most recent successful verification and may be null
-- `signature`: full `MajikSignatureJSON`, with content type `majik-slink/url` and timestamp equal to the SLink timestamp
+- `signature`: full `MajikSignatureV2JSON` record with content type `majik-slink/url` and timestamp equal to the SLink timestamp. Legacy `MajikSignatureJSON` is accepted and normalized to V2 without re-signing.
 
 Full records reject unknown and missing root fields.
 
@@ -96,7 +96,7 @@ URL eligibility means the value is syntactically valid for SLink and resolves to
 | `MajikSLink.fromBundle(compact, artifact)` | Compact record and FileLike | `Promise<MajikSLink>` | Same validation as bundle overload |
 | `slink.serialize()` | — | Base64 string | Full JSON transport using canonical padded Base64 |
 | `MajikSLink.deserialize(base64)` | Base64 string | `MajikSLink` | Encoded-size cap, canonical Base64, fatal UTF-8, bounded JSON preflight and full-schema validation |
-| `slink.verify(publicKeys?)` | Optional trusted key set | Verification result | Verifies the signature over the canonical URL; embedded keys are used if none are supplied |
+| `await slink.verify(expectedSigner?)` | Optional `ExpectedSignerV2` or legacy V1 key descriptor | `Promise<VerificationResultV2>` | Verifies the signature over the canonical URL; embedded V2 keys are used if none are supplied |
 
 ### Recommended persistence flow
 
@@ -150,10 +150,10 @@ These checks reduce parser and resource-exhaustion attack surface. They do not g
 ## Defensive-copy and mutability contract
 
 - The public SLink instance is frozen.
-- SLink status changes are performed only through the explicit `markPending()`, `markVerified()`, `markFailed()`, and `markSignatureInvalid()` methods. `create()` can only initialize as `unverified` or `pending`; `markVerified(publicKeys?)` refuses reference claims and requires a valid signature plus matching hash/code. Pass MUID-authenticated public keys when signer identity matters; otherwise it verifies against embedded keys only. Reference claims cannot enter pending or failed challenge states.
+- SLink status changes are performed only through the explicit `markPending()`, `markVerified()`, `markFailed()`, and `markSignatureInvalid()` methods. `create()` can only initialize as `unverified` or `pending`; `await markVerified(expectedSigner?)` refuses reference claims and requires a valid Signature V2 record plus matching hash/code. Pass MUID-authenticated algorithm-tagged keys when signer identity matters; otherwise it verifies against embedded keys only. Reference claims cannot enter pending or failed challenge states.
 - A verified record must have a non-null `verified_at`; reference claims cannot have verified status.
 - `timestamp` and `verifiedAt` return new Date instances.
-- `signature` returns an independent MajikSignature instance.
+- `signature` returns an independent `MajikSignatureRecordV2` instance.
 - `signatureJSON`, `toJSON()`, and `toCompact()` return detached data snapshots.
 - `toBundle()` creates a new compact snapshot and a new Blob on each call.
 
@@ -171,7 +171,7 @@ Query names are matched case-sensitively after WHATWG `URLSearchParams` decoding
 
 This is not proof that the embedded keys belong to the claimed MUID. The SLink signature authenticates the canonical URL payload and its signed timestamp; fields such as id, user_id, muid, source, claim_type, verification_method, status, and verified_at are application/database metadata and are not bound by that URL signature. Protect these fields with server-side authorization and database policies. In particular, never treat a client-supplied status of verified as proof that an ownership challenge was completed.
 
-Authenticate the key-to-MUID relationship through a trusted MUID source and supply those trusted public keys to verify() when identity authenticity matters. Independently perform DNS TXT or page-content challenge verification for ownership/attribution claims. Embedded public keys prove cryptographic consistency, not real-world identity or control of a URL.
+Authenticate the key-to-MUID relationship through a trusted MUID source and supply an `ExpectedSignerV2` descriptor to `verify()` when identity authenticity matters. The legacy V1 MUID public-key descriptor is also accepted and normalized to its Ed25519 and ML-DSA-87 KeyIds. Independently perform DNS TXT or page-content challenge verification for ownership/attribution claims. Embedded public keys prove cryptographic consistency, not real-world identity or control of a URL.
 
 ## Runtime and CI
 
@@ -179,3 +179,12 @@ Authenticate the key-to-MUID relationship through a trusted MUID source and supp
 - CI matrix: Node.js `22.12.0` and `24`.
 - Release validation: `npm run release:check` runs type checking, tests, build, and `npm pack --dry-run`.
 - Focused adversarial suite: `npm run test:hardening`.
+
+
+## Signature protocol compatibility
+
+- New SLinks are signed with Majik Signature V2. The default profile remains `classic:ed25519` + `pq:ml-dsa-87`.
+- Existing SLink JSON containing a V1 signature record remains readable. It is normalized with the explicit V1-to-V2 migration function while preserving the historical payload version; it is not re-signed.
+- New detached artifacts use the V2 CBOR envelope. The V2 reader accepts legacy V1 MJKSIG containers and normalizes their records.
+- Signature verification is asynchronous. Await `verify()`, `verifySignature()`, and `markVerified()`.
+- SLink record version, bundle wrapper version, canonical URL version, and nested signature version are independent contracts. The canonical prefix remains `majik-slink-v1:` so changing the signature protocol does not change the canonical URL or verification code.

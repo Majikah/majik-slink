@@ -2,6 +2,16 @@
 
 All notable changes to Majik SLink are documented here.
 
+## Unreleased
+
+### Signature V2 migration
+
+- Upgrade `@majikah/majik-signature` to 2.2.0 and `@majikah/majik-key` to 1.4.0, aligning SLink with the algorithm-tagged Signature V2 record and Majik Key identifier registries.
+- Write new SLink signatures as immutable `MajikSignatureRecordV2` records and detached MJKSIG V2 CBOR envelopes.
+- Normalize legacy V1 signature JSON and V1 MJKSIG artifacts into V2 runtime records without re-signing their historical payloads.
+- Make SLink signature verification and `markVerified()` asynchronous; accept `ExpectedSignerV2` and the legacy MUID V1 public-key descriptor.
+- Preserve SLink record version 2, bundle wrapper version 1, and the `majik-slink-v1:` canonical URL payload.
+
 ## 1.0.0
 
 ### Developer experience

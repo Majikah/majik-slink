@@ -3,13 +3,18 @@
  */
 
 import type { MajikKey } from "@majikah/majik-key";
+import { KeyId } from "@majikah/majik-key";
 import { sha256 } from "@noble/hashes/sha2.js";
 import {
   MajikSignature,
-  MajikSignatureEnvelope,
+  MajikSignatureEnvelopeV2,
+  MajikSignatureRecordV1,
+  MajikSignatureRecordV2,
+  type ExpectedSignerV2,
   type FileLike,
   type MajikSignerPublicKeys,
-  type VerificationResult,
+  type VerificationResultV2,
+  bytesToBase64,
 } from "@majikah/majik-signature";
 import {
   MajikSLinkConstructorOptions,
@@ -57,6 +62,45 @@ import {
 
 
 const CONSTRUCTOR_TOKEN = Symbol("MajikSLink.internal-constructor");
+
+type SLinkVerificationKeys = MajikSignerPublicKeys | ExpectedSignerV2;
+
+/** Convert legacy MUID V1 keys to the algorithm-tagged Signature V2 trust model. */
+function normalizeExpectedSigner(
+  input?: SLinkVerificationKeys,
+): ExpectedSignerV2 | undefined {
+  if (!input) return undefined;
+  if (Object.prototype.hasOwnProperty.call(input, "keys")) {
+    const expected = input as ExpectedSignerV2;
+    return {
+      signerId: expected.signerId,
+      keys: expected.keys.map((entry) => ({
+        id: entry.id,
+        publicKey: entry.publicKey,
+      })),
+    };
+  }
+  const legacy = input as MajikSignerPublicKeys;
+  return {
+    signerId: legacy.signerId,
+    keys: [
+      { id: KeyId.ED25519, publicKey: bytesToBase64(legacy.edPublicKey) },
+      { id: KeyId.ML_DSA_87, publicKey: bytesToBase64(legacy.mlDsaPublicKey) },
+    ],
+  };
+}
+
+function embeddedExpectedSigner(
+  signature: MajikSignatureRecordV2,
+): ExpectedSignerV2 {
+  return {
+    signerId: signature.signerId,
+    keys: signature.keys.map((entry) => ({
+      id: entry.id,
+      publicKey: entry.publicKey,
+    })),
+  };
+}
 
 const SLINK_JSON_FIELDS = [
   "version", "id", "user_id", "muid", "domain", "subdomain", "path",
@@ -197,10 +241,10 @@ function validateSLinkMetadataRecord(
  *      signed query-parameter policy (all, allowlist, exclude, or none).
  *   2. Deriving a short, deterministic verification code from the selected
  *      canonical URL parts and query values. Fragments are never included.
- *   3. Signing the canonical URL string with the signer's MajikKey via
- *      MajikSignature (Ed25519 + ML-DSA-87 hybrid), retained as a complete,
- *      self-contained signature record with its public keys. The record is
- *      also stored as a detached .mjksig artifact when using bundle storage.
+ *   3. Signing the canonical URL string with Majik Signature V2. The default
+ *      profile is Ed25519 + ML-DSA-87; the versioned signature record embeds
+ *      its algorithm-tagged public keys and is stored in a detached MJKSIG
+ *      artifact when using bundle storage.
  *
  * The *strength* of the claim is described by `claimType`:
  *   - "ownership":   the signer controls the domain. Verifiable via DNS TXT
@@ -258,7 +302,7 @@ export class MajikSLink {
 
   private readonly _claim_type: SLinkClaimType;
   private readonly _verification_method: SLinkVerificationMethod;
-  #signature: MajikSignature;
+  #signature: MajikSignatureRecordV2;
   #timestampMs: number;
 
   // ── Private constructor — use MajikSLink.create() ────────────────────────
@@ -293,7 +337,7 @@ export class MajikSLink {
       data.verification_method ?? defaultVerificationMethod(this._claim_type);
     this.#status = data.status;
     this.#verifiedAtMs = data.verified_at?.getTime() ?? null;
-    this.#signature = MajikSignature.fromJSON(data.signature.toJSON());
+    this.#signature = MajikSignatureRecordV2.fromJSON(data.signature.toJSON());
     this.#timestampMs = Date.prototype.getTime.call(data.timestamp);
     Object.freeze(this);
   }
@@ -374,8 +418,8 @@ export class MajikSLink {
    * public keys. Authenticate those keys through MUID separately before
    * trusting the claimed signer identity.
    */
-  get signature(): MajikSignature {
-    return MajikSignature.fromJSON(this.#signature.toJSON());
+  get signature(): MajikSignatureRecordV2 {
+    return MajikSignatureRecordV2.fromJSON(this.#signature.toJSON());
   }
 
   /** Return a detached JSON snapshot of the complete signature record. */
@@ -384,7 +428,7 @@ export class MajikSLink {
       this.#signature.toJSON(),
       "MajikSignature JSON snapshot",
     );
-    return snapshot as unknown as ReturnType<MajikSignature["toJSON"]>;
+    return snapshot as unknown as ReturnType<MajikSignatureRecordV2["toJSON"]>;
   }
 
   get claimType(): SLinkClaimType {
@@ -559,7 +603,7 @@ export class MajikSLink {
     const hash = await sha256Hex(canonical);
     const v_code = `${CODE_PREFIX}${hash.slice(0, CODE_HEX_LENGTH)}`;
 
-    let signature: MajikSignature;
+    let signature: MajikSignatureRecordV2;
     try {
       signature = await MajikSignature.sign(canonical, key, {
         contentType: "majik-slink/url",
@@ -661,8 +705,8 @@ export class MajikSLink {
    */
   static verifySignature(
     slink: MajikSLink | MajikSLinkJSON,
-    publicKeys?: MajikSignerPublicKeys,
-  ): VerificationResult {
+    publicKeys?: SLinkVerificationKeys,
+  ): Promise<VerificationResultV2> {
     const instance =
       slink instanceof MajikSLink ? slink : MajikSLink.fromJSON(slink);
     return instance.verify(publicKeys);
@@ -676,7 +720,9 @@ export class MajikSLink {
    * required. Embedded keys establish cryptographic consistency, not the
    * real-world identity of the signer.
    */
-  verify(publicKeys?: MajikSignerPublicKeys): VerificationResult {
+  async verify(
+    publicKeys?: SLinkVerificationKeys,
+  ): Promise<VerificationResultV2> {
     const urlInfo = parseUrlInfo(this._url)!;
     const canonical = buildCanonical(
       this._subdomain,
@@ -686,13 +732,14 @@ export class MajikSLink {
       this._query_params,
       urlInfo.queryEntries,
     );
-    const verificationKeys =
-      publicKeys ?? this.#signature.extractPublicKeys();
+    const expectedSigner =
+      normalizeExpectedSigner(publicKeys) ??
+      embeddedExpectedSigner(this.#signature);
 
-    const signatureResult = MajikSignature.verify(
+    const signatureResult = await MajikSignature.verify(
       canonical,
       this.#signature,
-      verificationKeys,
+      expectedSigner,
     );
     if (!signatureResult.valid) return signatureResult;
 
@@ -721,13 +768,13 @@ export class MajikSLink {
    * Pass MUID-authenticated public keys when signer identity must be trusted;
    * omitting them verifies only against the self-contained embedded keys.
    */
-  markVerified(publicKeys?: MajikSignerPublicKeys): this {
+  async markVerified(publicKeys?: SLinkVerificationKeys): Promise<this> {
     if (this._claim_type === "reference") {
       throw new MajikSLinkValidationError(
         "Reference claims cannot be marked verified because they have no independent verification method.",
       );
     }
-    const verification = this.verify(publicKeys);
+    const verification = await this.verify(publicKeys);
     if (!verification.valid) {
       throw new MajikSLinkValidationError(
         "Cannot mark an SLink verified until its signature and canonical hash are valid.",
@@ -875,7 +922,13 @@ export class MajikSLink {
     try {
       const json = cloneSafeJsonObject(raw, "MajikSLink JSON", MAX_SLINK_JSON_BYTES);
       const { timestamp, verifiedAt, queryParams } = validateSLinkMetadataRecord(json, true);
-      const signature = MajikSignature.fromJSON(json.signature as MajikSLinkJSON["signature"]);
+      const parsedSignature = MajikSignature.fromJSON(
+        json.signature as MajikSLinkJSON["signature"],
+      );
+      // Migrate V1 records without re-signing the historical canonical payload.
+      const signature = parsedSignature instanceof MajikSignatureRecordV1
+        ? MajikSignature.migrateV1ToV2(parsedSignature)
+        : MajikSignatureRecordV2.fromJSON(parsedSignature);
       const signatureJSON = signature.toJSON();
       if (signatureJSON.contentType !== "majik-slink/url") {
         throw new TypeError('The embedded signature contentType must be "majik-slink/url".');
@@ -932,8 +985,8 @@ export class MajikSLink {
    * single-signature MJKSIG CBOR Blob.
    */
   toBundle(): MajikSLinkBundle {
-    const envelope = MajikSignatureEnvelope.empty().withSignature(
-      this.#signature.toJSON(),
+    const envelope = MajikSignatureEnvelopeV2.empty().withSignature(
+      this.#signature,
     );
 
     return {
@@ -990,17 +1043,17 @@ export class MajikSLink {
       }
 
       const artifactBytes = await copyBoundedSLinkArtifact(artifactInput, MAX_SLINK_MJKSIG_BYTES);
-      const envelope = await MajikSignatureEnvelope.fromMJKSIG(artifactBytes);
+      const envelope = await MajikSignatureEnvelopeV2.fromMJKSIG(artifactBytes);
       if (envelope.signatures.length !== 1) {
         throw new TypeError("A MajikSLink artifact must contain exactly one signature.");
       }
-      const signature = MajikSignature.fromJSON(envelope.signatures[0]);
-      if (signature.toJSON().contentType !== "majik-slink/url") {
+      const signature = envelope.signatures[0];
+      if (signature.contentType !== "majik-slink/url") {
         throw new TypeError('The detached signature contentType must be "majik-slink/url".');
       }
 
       const slink = MajikSLink.fromJSON({ ...compact, signature: signature.toJSON() });
-      const verification = slink.verify();
+      const verification = await slink.verify();
       if (!verification.valid) {
         throw new TypeError("The detached signature does not verify against the SLink canonical URL: " +
           (verification.reason ?? "signature verification failed"));

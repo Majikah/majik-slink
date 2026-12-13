@@ -6,7 +6,7 @@
 
 ## Architecture
 
-A `MajikSLink` always holds a complete `MajikSignature` instance. The SLink record model is now version 2. Its signed canonical URL remains on the `majik-slink-v1:` format because this storage redesign does not change the content or meaning of the signed bytes. The signature includes the signer's public keys, so a serialized SLink can be verified offline without first resolving those keys from MUID.
+A `MajikSLink` holds a complete `MajikSignatureRecordV2`. New records use Signature V2 and the default Ed25519 + ML-DSA-87 profile. Legacy V1 signature records are accepted and normalized to V2 with their original payload version preserved; they are not re-signed. The signed canonical URL remains on the `majik-slink-v1:` format because the signature-protocol migration does not change URL identity or canonical bytes. The signature embeds algorithm-tagged public keys, allowing standalone verification without first resolving keys from MUID.
 
 For cloud persistence, keep metadata and the cryptographic artifact separate:
 
@@ -140,7 +140,7 @@ if (isSLinkEligibleUrl(withoutTracking)) {
 The full signature contains the public keys needed for standalone verification:
 
 ```typescript
-const result = slink.verify();
+const result = await slink.verify();
 
 if (result.valid) {
   console.log("Cryptographic signature is valid");
@@ -155,7 +155,7 @@ When identity authenticity matters, resolve the signer's keys from a trusted MUI
 
 ```typescript
 const trustedKeys = await resolvePublicKeysForMuid(slink.muid);
-const trustedResult = slink.verify(trustedKeys);
+const trustedResult = await slink.verify(trustedKeys);
 ```
 
 You should also perform the relevant DNS TXT or page-content challenge check before marking an ownership or attribution claim as verified. Cryptographic verification alone does not prove control of the target URL.
@@ -163,7 +163,7 @@ You should also perform the relevant DNS TXT or page-content challenge check bef
 A static helper is also available:
 
 ```typescript
-const result = MajikSLink.verifySignature(slink.toJSON());
+const result = await MajikSLink.verifySignature(slink.toJSON());
 // Or pass trusted public keys as the second argument.
 ```
 
@@ -213,7 +213,7 @@ const slink = await MajikSLink.fromBundle(
 );
 
 console.log(slink.signature.signerId);
-console.log(slink.verify().valid);
+console.log((await slink.verify()).valid);
 ```
 
 The convenience overload accepts the bundle returned by `toBundle()`:
@@ -229,7 +229,7 @@ Bundle reconstruction validates the MJKSIG container, requires exactly one signa
 
 ```typescript
 const fullJson = slink.toJSON();
-// Includes signature: MajikSignatureJSON.
+// Includes a MajikSignatureV2JSON signature record (legacy V1 JSON is still accepted).
 
 const compactJson = slink.toCompact();
 // Same metadata, with the signature property omitted.
@@ -276,7 +276,7 @@ All limits are enforced before expensive cryptographic reconstruction or binary 
 - MajikSLink.fromJSON() accepts only a plain, data-only object with the exact full-record schema. It copies the object and rejects accessors, cycles, sparse arrays, symbols, exotic prototypes, forbidden prototype-related keys, non-finite numbers, excessive nesting, and oversized data.
 - MajikSLink.fromBundle() validates the compact schema before reading the artifact. It checks the artifact size before reading it, accepts only Blob, File, Uint8Array, or ArrayBuffer, requires exactly one SLink signature, verifies the signature, and recomputes the canonical URL hash and verification code.
 - MajikSLink.deserialize() requires canonical Base64 and valid UTF-8, applies encoded/decoded size ceilings, then validates the full JSON schema.
-- fromJSON() validates record structure and signature shape but does not itself establish signer identity or complete cryptographic trust. Call verify(); when signer identity matters, supply public keys authenticated through MUID. DNS TXT or page-content proof remains a separate application-level check.
+- fromJSON() validates record structure and signature shape but does not itself establish signer identity or complete cryptographic trust. Await verify(); when signer identity matters, supply an MUID-authenticated ExpectedSignerV2 descriptor (or the legacy V1 MUID key descriptor, which is converted to V2 form). DNS TXT or page-content proof remains a separate application-level check.
 - The v1 canonical payload covers registered domain, subdomain, path, the normalized `query_params` policy, and the selected query name/value pairs. The default `{ mode: "all" }` signs every query entry. `{ mode: "allowlist", keys: ["v"] }` signs only matching YouTube video IDs and ignores unlisted tracking or context parameters. `{ mode: "exclude", keys: ["utm_source", "ref"] }` signs every query entry except those named keys. `{ mode: "none" }` signs no query values. The policy itself is included in the canonical payload, so changing it invalidates the signature.
 - Query names are matched case-sensitively after WHATWG `URLSearchParams` decoding. Duplicate occurrences of signed entries and their order are retained. Allowlist and exclusion keys are deduplicated and sorted in the stored policy. No parameter names are automatically treated as tracking noise.
 - Scheme, port, and fragment remain outside the signed payload. Query parameters excluded by the selected policy are also unauthenticated; never use excluded query values as a trusted resource selector or fetch target. Embedded username/password URL credentials are rejected.
@@ -285,7 +285,7 @@ All limits are enforced before expensive cryptographic reconstruction or binary 
 
 ### Defensive-copy behavior
 
-A MajikSLink instance is frozen. Its status transitions remain available through the explicit markPending(), markVerified(), markFailed(), and markSignatureInvalid() methods. create() only initializes an SLink as unverified or pending; markVerified() requires a valid signature and matching hash/code (and accepts MUID-authenticated public keys), and cannot be used for reference claims. Reference claims also cannot enter pending or failed challenge states. Mutable values are not exposed by reference: timestamp and verifiedAt return new Date objects, signature returns an independent MajikSignature instance, and signatureJSON, toJSON(), and toCompact() return detached snapshots.
+A MajikSLink instance is frozen. Its status transitions remain available through the explicit markPending(), markVerified(), markFailed(), and markSignatureInvalid() methods. markVerified() is asynchronous and requires a valid Signature V2 record plus a matching hash/code; it also accepts MUID-authenticated V2 signer descriptors or legacy V1 key descriptors. It cannot be used for reference claims. Reference claims also cannot enter pending or failed challenge states. Mutable values are not exposed by reference: timestamp and verifiedAt return new Date objects, signature returns an independent MajikSignatureRecordV2, and signatureJSON, toJSON(), and toCompact() return detached snapshots.
 
 The record version (2), bundle wrapper version (1), MJKSIG container version, and canonical signing protocol version are separate contracts. Query-parameter policy is part of the existing v1 canonical payload; the signing prefix remains exactly `majik-slink-v1:`.
 
@@ -295,9 +295,9 @@ The record version (2), bundle wrapper version (1), MJKSIG container version, an
 |---|---|
 | `MajikSLink.create()` | Create and sign a SLink |
 | `MajikSLink.generateChallenge()` | Generate URL challenge metadata without signing |
-| `slink.verify()` | Verify with embedded keys |
-| `slink.verify(publicKeys)` | Verify against supplied keys, such as keys resolved through MUID |
-| `MajikSLink.verifySignature()` | Static full-JSON verification |
+| `await slink.verify()` | Verify with embedded V2 keys |
+| `await slink.verify(expectedSigner)` | Verify against trusted algorithm-tagged keys, such as keys resolved through MUID |
+| `await MajikSLink.verifySignature()` | Static full-JSON V2 verification, with V1 input compatibility |
 | `slink.toJSON()` | Export full JSON with the complete signature |
 | `MajikSLink.fromJSON()` | Reconstruct from full JSON |
 | `slink.toCompact()` | Export metadata without the signature |
@@ -309,7 +309,7 @@ The record version (2), bundle wrapper version (1), MJKSIG container version, an
 
 SLink has two distinct verification concerns:
 
-1. **Cryptographic validity:** the embedded Ed25519 and ML-DSA-87 public keys verify the signature over the canonical SLink URL.
+1. **Cryptographic validity:** the embedded algorithm-tagged public keys verify the Signature V2 record over the canonical SLink URL. The default record includes Ed25519 and ML-DSA-87.
 2. **Identity and claim validity:** an application authenticates the signer keys through MUID and independently checks the DNS TXT or page-content challenge according to the claim type.
 
 Do not treat embedded public keys as proof of real-world identity. The SDK makes offline cryptographic verification possible; the application remains responsible for authenticating the MUID-to-key relationship and the URL-control claim.
