@@ -35,6 +35,8 @@ export const MAX_SLINK_JSON_BASE64_CHARS =
 export const MAX_SLINK_MJKSIG_BYTES = 1 * 1024 * 1024;
 /** Maximum raw URL length accepted by SLink URL entry points. */
 export const MAX_SLINK_URL_CHARS = 8_192;
+/** Maximum query entries accepted from one URL, including duplicate names. */
+export const MAX_SLINK_QUERY_PARAM_ENTRIES = 256;
 /** Maximum allowlisted query parameter names accepted by a SLink policy. */
 export const MAX_SLINK_QUERY_PARAM_KEYS = 64;
 /** Maximum length of a single allowlisted query parameter name. */
