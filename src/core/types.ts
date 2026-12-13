@@ -11,29 +11,44 @@ import type {
 export type SLinkSignatureJSON = MajikSignatureJSON | MajikSignatureV2JSON;
 
 /**
- * What kind of relationship the user claims to have with this URL.
- *   - "ownership":    user controls the domain (can add a DNS TXT record).
- *                      Strongest proof; independent of any single page's content.
- *   - "attribution":  user controls the *content* at this URL (a profile bio,
- *                      video description, repo README) but not the domain/DNS
- *                      itself — e.g. a YouTube channel, a GitHub profile.
- *                      Provable only via page-embed code, never DNS.
- *   - "reference":     user controls neither the domain nor the content.
- *                      A pure attestation ("this URL is about me / relevant to
- *                      me") with no independent proof possible. Should never
- *                      be presented to end users as "verified" — surface it
- *                      as "attested by <signer>" instead.
+ * Declared relationship between the signer and the target URL.
+ *
+ * This is claim metadata, not a finding made by the SDK:
+ * - `ownership`: the signer claims control of the domain; the application
+ *   should check DNS TXT or page content, according to the selected method.
+ * - `attribution`: the signer claims control of content at the URL, but not
+ *   the domain/DNS; the application should check page content.
+ * - `reference`: the signer makes an attestation without claiming control.
+ *   It has no independent URL-control challenge and should not be presented
+ *   as verified ownership.
+ *
+ * SLink does not perform these external checks.
  */
 export type SLinkClaimType = "ownership" | "attribution" | "reference";
 
+/**
+ * External challenge method expected by the host application.
+ * `dns_txt` checks a DNS TXT record; `page_content` checks for the SLink
+ * verification code in the public page. `null` means no independent
+ * URL-control challenge applies (reference claims).
+ *
+ * The SDK exposes challenge values but does not run either check.
+ */
 export type SLinkVerificationMethod = "dns_txt" | "page_content" | null;
 
-/** Accepted URL inputs. URL instances are copied and never mutated by SLink. */
+/**
+ * URL input accepted by SLink entry points. URL instances are read through
+ * their native URL state and copied; the caller's instance is never mutated.
+ */
 export type SLinkUrlInput = string | URL;
 
 /**
- * Selects which URL query parameters are authenticated by the SLink signature.
- * Allowlist keys are normalized to a sorted, unique list before persistence.
+ * Selects which decoded URL query entries are included in the canonical
+ * payload signed by Majik Signature.
+ *
+ * Names are case-sensitive. Duplicate matching entries and their order are
+ * preserved. Allowlist/exclusion keys are sorted and deduplicated before
+ * persistence; the selected policy itself is part of the signed payload.
  */
 export type SLinkQueryParamsPolicy =
   | { mode: "all" }
@@ -41,7 +56,12 @@ export type SLinkQueryParamsPolicy =
   | { mode: "exclude"; keys: readonly string[] }
   | { mode: "none" };
 
-/** Options for creating and signing a new SLink. */
+/**
+ * Options for creating and signing a new SLink.
+ *
+ * The caller provides the application-level user ID and MUID separately.
+ * Neither identifier is included in the canonical URL payload.
+ */
 export interface MajikSLinkCreateOptions {
   readonly id?: string;
   readonly timestamp?: Date;
@@ -53,24 +73,36 @@ export interface MajikSLinkCreateOptions {
   readonly algorithms?: readonly KeyId[];
 }
 
-/** Verification policy for a SLink's nested Signature V2 record. */
+/**
+ * Verification policy for the nested Signature V2 record.
+ * `requiredAlgorithms`, when supplied, must match the complete signature
+ * algorithm set exactly; it is not a subset or minimum requirement.
+ */
 export interface MajikSLinkVerificationOptions {
   /** Exact required signature algorithm set; the record must match it completely. */
   readonly requiredAlgorithms?: readonly KeyId[];
 }
 
-/** Verification status of a MajikSLink. Reference claims cannot enter pending, verified, or failed states. */
+/**
+ * Application workflow status for a SLink claim.
+ *
+ * These values are not cryptographic proof that an external challenge ran.
+ * Persisted `verified` state is downgraded to `unverified` by JSON/bundle
+ * hydration; the application must re-establish its challenge result.
+ */
 export type SLinkVerificationStatus =
-  | "pending"
-  | "unverified" // created but scrape not yet attempted
-  | "verified" // challenge found on page + signature valid
-  | "failed" // scrape ran but challenge not found
-  | "sig_invalid"; // challenge found but signature did not verify
+  | "pending" // host application reports an external challenge is in progress
+  | "unverified" // no successful challenge result is currently trusted
+  | "verified" // host application reports its challenge checks passed and called markVerified()
+  | "failed" // host application reports the required challenge was not found
+  | "sig_invalid"; // host application reports signature verification failed
 
 export interface MajikSLinkJSON {
   version: 2;
   id: string;
+  /** Application/database owner identifier; not part of the signed canonical URL. */
   user_id: string;
+  /** MUID routing/identity reference; authenticate its relationship to signer keys separately. */
   muid: string;
   /** Full registered domain e.g. "youtube.com" */
   domain: string;
@@ -89,15 +121,24 @@ export interface MajikSLinkJSON {
   /** Detected source platform */
   source: SLinkSource;
 
+  /** Declared claim category; the SDK does not independently establish the claim. */
   claim_type: SLinkClaimType;
+  /** External challenge method expected of the host application. */
   verification_method: SLinkVerificationMethod;
-  /** Verification status */
+  /** Application workflow status; never treat persisted "verified" as proof. */
   status: SLinkVerificationStatus;
-  /** ISO timestamp of when this SLink was created */
+  /** ISO-8601 timestamp committed by the nested signature. */
   timestamp: ISODateString;
-  /** ISO timestamp of the last verification attempt, or null */
+  /**
+   * Time at which markVerified() recorded the local status, or null.
+   * It is metadata, not independent challenge evidence; hydration resets a
+   * persisted verified status and this value.
+   */
   verified_at: ISODateString | null;
-  /** Complete self-contained signature record. Legacy V1 records are accepted on input. */
+  /**
+   * Complete self-contained signature record. New records use Signature V2;
+   * legacy V1 records are accepted and migrated without re-signing.
+   */
   signature: SLinkSignatureJSON;
 }
 
@@ -118,7 +159,11 @@ export interface MajikSLinkBundle {
   mjksig: Blob;
 }
 
-/** Source platform of the signed URL */
+/**
+ * Source category inferred from the registered domain's second-level label.
+ * This is a classification hint, not independent confirmation of platform
+ * ownership or a verified source.
+ */
 export type SLinkSource =
   | "youtube"
   | "x"
@@ -128,7 +173,10 @@ export type SLinkSource =
   | "website"
   | "other";
 
-/** Structured URL parts extracted during normalisation */
+/**
+ * Structured URL data derived by SLink normalization. `canonical` uses the
+ * default `all` query policy unless a caller rebuilds it with another policy.
+ */
 export interface UrlInfo {
   /** Full registered domain e.g. "youtube.com" */
   domain: string;
@@ -148,7 +196,11 @@ export interface UrlInfo {
   canonical: string;
 }
 
-/** Lightweight code-only payload — useful for the UI before full create() */
+/**
+ * Unsigned URL challenge preview. It contains the canonical hash/code but no
+ * Majik Signature record and provides no evidence that a page or DNS record
+ * currently contains the challenge.
+ */
 export interface SLinkCodePreview {
   /** The short string to embed in the page */
   v_code: string;
@@ -162,6 +214,11 @@ export interface SLinkCodePreview {
   queryParams: SLinkQueryParamsPolicy;
 }
 
+/**
+ * Internal validated-construction shape. Public callers should use
+ * `MajikSLink.create()`, `fromJSON()`, or `fromBundle()`; the class
+ * constructor is runtime-gated and is not a supported construction API.
+ */
 export interface MajikSLinkConstructorOptions {
   version: 2;
   id: string;

@@ -1,8 +1,8 @@
 {
   "name": "@majikah/majik-slink",
   "type": "module",
-  "description": "Majik SLink is a specialized TypeScript library designed for URL ownership verification and cryptographic identity linking. It provides a robust mechanism to prove that a specific digital identity (a MajikKey) controls a publicly accessible web resource (such as a YouTube channel, social media profile, or personal blog).",
-  "version": "1.0.0",
+  "description": "TypeScript SDK for signing canonical public URLs with MajikKey-backed signatures and managing application-level ownership, attribution, and reference attestations.",
+  "version": "2.0.0",
   "license": "Apache-2.0",
   "author": "Zelijah",
   "main": "./dist/index.js",
@@ -22,7 +22,7 @@
   },
   "files": [
     "dist",
-    "API.md",
+    "API_REFERENCE.md",
     "CHANGELOG.md"
   ],
   "repository": {
@@ -36,19 +36,18 @@
   "keywords": [
     "url-verification",
     "identity-linking",
-    "ownership-proof",
     "cryptographic-signature",
     "post-quantum",
     "ml-dsa",
     "ed25519",
     "canonical-urls",
     "web-identity",
-    "trustless-verification",
     "majikah",
     "content-authenticity",
     "digital-provenance",
     "hybrid-cryptography",
-    "verification-code"
+    "verification-code",
+    "url-attestation"
   ],
   "homepage": "https://github.com/Majikah/majik-slink#readme",
   "bugs": {
@@ -58,7 +57,6 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "npm run build",
-    "package": "npm run build && npm version patch && git push && git push --tags",
     "test": "vitest run",
     "test:watch": "vitest",
     "update": "npm i @majikah/majik-key@latest @majikah/majik-signature@latest",

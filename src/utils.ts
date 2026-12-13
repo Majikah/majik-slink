@@ -22,7 +22,10 @@ import {
 } from "./core/utils.js";
 import type { SLinkUrlInput, UrlInfo } from "./core/types.js";
 
-/** Query filter modes for URL preprocessing. */
+/**
+ * Query filter modes for URL preprocessing. These are not the signed SLink
+ * policy modes: use `allowlist`/`exclude` on `MajikSLink.create()`.
+ */
 export type UrlQueryParamFilterOptions =
   | { mode: "include"; keys: readonly string[] }
   | { mode: "exclude"; keys: readonly string[] };
@@ -47,6 +50,10 @@ export function normalizeSLinkUrl(input: SLinkUrlInput): URL {
  * Return a new URL with query parameters selected by decoded, case-sensitive
  * names. Retained entries preserve their original relative order and duplicate
  * occurrences. The input URL instance is never mutated.
+ *
+ * This helper parses the URL but does not enforce SLink eligibility or make
+ * the retained query values trustworthy. Use `normalizeSLinkUrl()` when
+ * SLink-specific URL validation is required.
  *
  * - include: keep only entries whose names appear in keys.
  * - exclude: remove entries whose names appear in keys.
@@ -106,8 +113,10 @@ export function isSLinkEligibleUrl(input: SLinkUrlInput): boolean {
 }
 
 /**
- * Return the full normalized URL metadata, throwing a validation error when
- * the input cannot be used for SLink.
+ * Return full normalized metadata for an eligible SLink URL.
+ *
+ * This is URL parsing/eligibility information only; it does not authenticate
+ * a signer, prove URL ownership, or authorize network access.
  */
 export function getUrlInfo(input: SLinkUrlInput): UrlInfo {
   const info = parseSLinkUrl(input).urlInfo;

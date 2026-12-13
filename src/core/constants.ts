@@ -6,9 +6,8 @@ import { KeyId, type KeyId as MajikKeyId } from "@majikah/majik-key";
 export const SLINK_VERSION = 2 as const;
 
 /**
- * Canonical signing protocol version retained for the pre-launch query-policy
- * semantics. No live SLinks exist, so the payload can be finalized without
- * migrating existing signatures; the externally agreed prefix remains v1.
+ * Canonical URL signing protocol version. This is independent from the SLink
+ * record version, bundle wrapper version, and nested Signature version.
  */
 export const CANONICAL_VERSION = 1 as const;
 export const CANONICAL_PREFIX = "majik-slink-v1:" as const;
@@ -41,7 +40,7 @@ export const MAX_SLINK_QUERY_PARAM_ENTRIES = 256;
 export const MAX_SLINK_QUERY_PARAM_KEYS = 64;
 /** Maximum length of a single allowlisted query parameter name. */
 export const MAX_SLINK_QUERY_PARAM_KEY_CHARS = 256;
-/** Maximum UTF-16 code units accepted for id, user_id, and MUID fields. */
+/** Maximum UTF-16 code units accepted for id, user_id, and muid fields. */
 export const MAX_SLINK_IDENTIFIER_CHARS = 256;
 /** Maximum object nesting depth accepted for caller-provided JSON objects. */
 export const MAX_SLINK_JSON_DEPTH = 16;

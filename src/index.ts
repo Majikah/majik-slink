@@ -1,6 +1,9 @@
 /**
- * index.ts
- * Public API surface for majik-slink.
+ * Public entry point for `@majikah/majik-slink`.
+ *
+ * Exposes the SLink model, public persistence/option types, SLink-specific
+ * errors and input limits, plus selected low-level URL helpers. The broader
+ * URL utility API is available from `@majikah/majik-slink/utils`.
  */
 
 // ── Main class ────────────────────────────────────────────────────────────────
