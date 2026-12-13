@@ -751,9 +751,9 @@ describe("SLink hostile-input and serialization hardening", () => {
   });
 
   describe("Base64 transport hardening", () => {
-    it("round-trips canonical Base64 and rejects invalid or non-canonical encodings", () => {
+    it("round-trips canonical Base64 and rejects invalid or non-canonical encodings", async () => {
       const encoded = slink.serialize();
-      expect(MajikSLink.deserialize(encoded).verify().valid).toBe(true);
+      expect((await MajikSLink.deserialize(encoded).verify()).valid).toBe(true);
 
       expect(() => MajikSLink.deserialize("")).toThrow(
         MajikSLinkSerializationError,

@@ -4,6 +4,8 @@ import { MajikKey } from "@majikah/majik-key";
 import {
   MajikSignature,
   MajikSignatureEnvelope,
+  MajikSignatureEnvelopeV2,
+  MajikSignatureRecordV2,
 } from "@majikah/majik-signature";
 
 import { getTestKey } from "./helpers/crypto";
@@ -69,10 +71,12 @@ describe("MajikSLink Class Unit Tests", () => {
       // Crypto payload
       expect(slink.hash).toBeDefined();
       expect(slink.vCode.startsWith(CODE_PREFIX)).toBe(true);
-      expect(slink.signature).toBeInstanceOf(MajikSignature);
+      expect(slink.signature).toBeInstanceOf(MajikSignatureRecordV2);
       expect(slink.signatureJSON.signerId).toBe(keyA.fingerprint);
-      expect(slink.signatureJSON.signerEdPublicKey).toBeDefined();
-      expect(slink.signatureJSON.signerMlDsaPublicKey).toBeDefined();
+      expect(slink.signatureJSON.keys.map((entry) => entry.id)).toEqual([
+        "classic:ed25519",
+        "pq:ml-dsa-87",
+      ]);
     });
 
     it("accepts URL objects and stores a normalized detached URL without mutating the caller", async () => {
@@ -87,7 +91,7 @@ describe("MajikSLink Class Unit Tests", () => {
 
       expect(slink.url).toBe("https://www.youtube.com/watch/?v=abc123#fragment");
       expect(slink.path).toBe("/watch");
-      expect(slink.verify().valid).toBe(true);
+      expect((await slink.verify()).valid).toBe(true);
       expect(input.href).toBe(originalHref);
     });
 
@@ -112,7 +116,7 @@ describe("MajikSLink Class Unit Tests", () => {
       expect(slink.source).toBe("github");
       expect(slink.queryParams).toEqual({ mode: "all" });
       expect(slink.hash).not.toBe(changedQuery.hash);
-      expect(slink.verify().valid).toBe(true);
+      expect((await slink.verify()).valid).toBe(true);
     });
 
     it("supports allowlisting resource identity parameters while excluding tracking noise", async () => {
@@ -142,7 +146,7 @@ describe("MajikSLink Class Unit Tests", () => {
       expect(first.queryParams).toEqual({ mode: "allowlist", keys: ["v"] });
       expect(first.hash).toBe(sameVideo.hash);
       expect(first.hash).not.toBe(otherVideo.hash);
-      expect(first.verify().valid).toBe(true);
+      expect((await first.verify()).valid).toBe(true);
     });
 
     it("supports excluding selected query parameters while signing all remaining entries", async () => {
@@ -175,7 +179,7 @@ describe("MajikSLink Class Unit Tests", () => {
       });
       expect(first.hash).toBe(sameResource.hash);
       expect(first.hash).not.toBe(changedIncludedParameter.hash);
-      expect(first.verify().valid).toBe(true);
+      expect((await first.verify()).valid).toBe(true);
     });
 
     it("preserves duplicate non-excluded query values and their relative order", async () => {
@@ -252,7 +256,7 @@ describe("MajikSLink Class Unit Tests", () => {
       );
 
       expect(first.hash).toBe(second.hash);
-      expect(first.verify().valid).toBe(true);
+      expect((await first.verify()).valid).toBe(true);
       expect(first.queryParams).toEqual({ mode: "none" });
     });
 
@@ -394,8 +398,8 @@ describe("MajikSLink Class Unit Tests", () => {
       publicKeysB = MajikSignature.publicKeysFromMajikKey(keyB);
     });
 
-    it("should verify standalone using public keys embedded in the full signature", () => {
-      const result = slink.verify();
+    it("should verify standalone using public keys embedded in the full signature", async () => {
+      const result = await slink.verify();
       expect(result.valid).toBe(true);
       expect(result.signerId).toBe(keyA.fingerprint);
     });
@@ -411,13 +415,13 @@ describe("MajikSLink Class Unit Tests", () => {
       expect(result.valid).toBe(false);
     });
 
-    it("should allow static standalone verification of a full JSON representation", () => {
-      const result = MajikSLink.verifySignature(slink.toJSON());
+    it("should allow static standalone verification of a full JSON representation", async () => {
+      const result = await MajikSLink.verifySignature(slink.toJSON());
       expect(result.valid).toBe(true);
     });
 
-    it("should verify a full JSON representation against supplied trusted keys", () => {
-      const result = MajikSLink.verifySignature(slink.toJSON(), publicKeysA);
+    it("should verify a full JSON representation against supplied trusted keys", async () => {
+      const result = await MajikSLink.verifySignature(slink.toJSON(), publicKeysA);
       expect(result.valid).toBe(true);
     });
   });
@@ -443,8 +447,7 @@ describe("MajikSLink Class Unit Tests", () => {
 
       slink.markSignatureInvalid();
       expect(slink.status).toBe("sig_invalid");
-
-      slink.markVerified();
+      await slink.markVerified();
       expect(slink.status).toBe("verified");
       expect(slink.isVerified).toBe(true);
       expect(slink.verifiedAt).toBeInstanceOf(Date);
@@ -465,7 +468,7 @@ describe("MajikSLink Class Unit Tests", () => {
       );
     });
 
-    it("should round-trip full JSON with a real MajikSignature instance", () => {
+    it("should round-trip full JSON with a real MajikSignature instance", async () => {
       const json = slink.toJSON();
       expect(typeof json).toBe("object");
       expect(json.signature.signerId).toBe(keyA.fingerprint);
@@ -473,13 +476,46 @@ describe("MajikSLink Class Unit Tests", () => {
 
       const hydrated = MajikSLink.fromJSON(json);
       expect(hydrated).toBeInstanceOf(MajikSLink);
-      expect(hydrated.signature).toBeInstanceOf(MajikSignature);
+      expect(hydrated.signature).toBeInstanceOf(MajikSignatureRecordV2);
       expect(hydrated.id).toBe(slink.id);
       expect(hydrated.hash).toBe(slink.hash);
-      expect(hydrated.verify().valid).toBe(true);
+      expect((await hydrated.verify()).valid).toBe(true);
     });
 
-    it("should produce a metadata-only database projection", () => {
+    it("migrates legacy V1 JSON and detached artifacts without re-signing", async () => {
+      const preview = await MajikSLink.generateChallenge(slink.url, slink.queryParams);
+      if (!preview) throw new Error("Expected a valid SLink challenge preview");
+      const legacySignature = await MajikSignature.v1.sign(
+        preview.urlInfo.canonical,
+        keyA,
+        {
+          contentType: "majik-slink/url",
+          timestamp: slink.timestamp.toISOString(),
+        },
+      );
+      const legacyJson = {
+        ...slink.toJSON(),
+        signature: legacySignature.toJSON(),
+      };
+
+      const fromLegacyJson = MajikSLink.fromJSON(legacyJson);
+      expect(fromLegacyJson.signature.version).toBe(2);
+      expect(fromLegacyJson.signature.payloadVersion).toBe(1);
+      expect((await fromLegacyJson.verify()).valid).toBe(true);
+
+      const legacyArtifact = MajikSignatureEnvelope.empty()
+        .withSignature(legacySignature.toJSON())
+        .toMJKSIG();
+      const fromLegacyBundle = await MajikSLink.fromBundle(
+        slink.toCompact(),
+        legacyArtifact,
+      );
+      expect(fromLegacyBundle.signature.version).toBe(2);
+      expect(fromLegacyBundle.signature.payloadVersion).toBe(1);
+      expect((await fromLegacyBundle.verify()).valid).toBe(true);
+    });
+
+    it("should produce a metadata-only database projection", async () => {
       const compact = slink.toCompact();
       expect(compact.id).toBe(slink.id);
       expect(compact.hash).toBe(slink.hash);
@@ -495,9 +531,9 @@ describe("MajikSLink Class Unit Tests", () => {
 
       const hydrated = await MajikSLink.fromBundle(bundle);
       expect(hydrated).toBeInstanceOf(MajikSLink);
-      expect(hydrated.signature).toBeInstanceOf(MajikSignature);
+      expect(hydrated.signature).toBeInstanceOf(MajikSignatureRecordV2);
       expect(hydrated.id).toBe(slink.id);
-      expect(hydrated.verify().valid).toBe(true);
+      expect((await hydrated.verify()).valid).toBe(true);
     });
 
     it("preserves normalized query policy through full JSON and detached bundle round-trips", async () => {
@@ -516,12 +552,12 @@ describe("MajikSLink Class Unit Tests", () => {
 
       const fromJson = MajikSLink.fromJSON(created.toJSON());
       expect(fromJson.queryParams).toEqual(created.queryParams);
-      expect(fromJson.verify().valid).toBe(true);
+      expect((await fromJson.verify()).valid).toBe(true);
 
       const fromBundle = await MajikSLink.fromBundle(created.toBundle());
       expect(fromBundle.queryParams).toEqual(created.queryParams);
       expect(fromBundle.hash).toBe(created.hash);
-      expect(fromBundle.verify().valid).toBe(true);
+      expect((await fromBundle.verify()).valid).toBe(true);
     });
 
     it("preserves an exclusion policy through full JSON and detached bundle round-trips", async () => {
@@ -540,12 +576,12 @@ describe("MajikSLink Class Unit Tests", () => {
 
       const fromJson = MajikSLink.fromJSON(created.toJSON());
       expect(fromJson.queryParams).toEqual(created.queryParams);
-      expect(fromJson.verify().valid).toBe(true);
+      expect((await fromJson.verify()).valid).toBe(true);
 
       const fromBundle = await MajikSLink.fromBundle(created.toBundle());
       expect(fromBundle.queryParams).toEqual(created.queryParams);
       expect(fromBundle.hash).toBe(created.hash);
-      expect(fromBundle.verify().valid).toBe(true);
+      expect((await fromBundle.verify()).valid).toBe(true);
     });
 
     it("should accept Blob/FileLike input alongside compact JSON", async () => {
@@ -556,7 +592,7 @@ describe("MajikSLink Class Unit Tests", () => {
       const hydrated = await MajikSLink.fromBundle(bundle.compact, blob);
 
       expect(hydrated.id).toBe(slink.id);
-      expect(hydrated.verify().valid).toBe(true);
+      expect((await hydrated.verify()).valid).toBe(true);
     });
 
     it("should reject a detached signature that does not match compact metadata", async () => {
@@ -578,11 +614,11 @@ describe("MajikSLink Class Unit Tests", () => {
         dummyUserId,
         dummyMuid,
       );
-      const multiSignature = MajikSignatureEnvelope.empty()
+      const multiSignature = MajikSignatureEnvelopeV2.empty()
         .withSignature(slink.signature.toJSON())
         .withSignature(other.signature.toJSON())
         .toMJKSIG();
-      const parsedMulti = await MajikSignatureEnvelope.fromMJKSIG(
+      const parsedMulti = await MajikSignatureEnvelopeV2.fromMJKSIG(
         new Uint8Array(await multiSignature.arrayBuffer()),
       );
       expect(parsedMulti.signatures).toHaveLength(2);
@@ -592,15 +628,15 @@ describe("MajikSLink Class Unit Tests", () => {
       ).rejects.toThrow(/exactly one signature/i);
     });
 
-    it("should round-trip through the full-JSON Base64 transport", () => {
+    it("should round-trip through the full-JSON Base64 transport", async () => {
       const base64 = slink.serialize();
       expect(typeof base64).toBe("string");
 
       const hydrated = MajikSLink.deserialize(base64);
       expect(hydrated.domain).toBe(slink.domain);
       expect(hydrated.vCode).toBe(slink.vCode);
-      expect(hydrated.signature).toBeInstanceOf(MajikSignature);
-      expect(hydrated.verify().valid).toBe(true);
+      expect(hydrated.signature).toBeInstanceOf(MajikSignatureRecordV2);
+      expect((await hydrated.verify()).valid).toBe(true);
     });
 
     it("should reject malformed JSON missing required fields", () => {
@@ -627,7 +663,7 @@ describe("MajikSLink Class Unit Tests", () => {
       );
     });
 
-    it("should reject compact-signature JSON in the full JSON parser", () => {
+    it("should reject compact-signature JSON in the full JSON parser", async () => {
       const json = slink.toJSON() as any;
       json.signature = slink.signature.toCompact();
       expect(() => MajikSLink.fromJSON(json)).toThrow(
@@ -656,7 +692,7 @@ describe("MajikSLink Class Unit Tests", () => {
       expect(chunks.join("")).toBe(slink.hash.slice(0, CODE_HEX_LENGTH));
     });
 
-    it("should correctly format DNS TXT record payloads", () => {
+    it("should correctly format DNS TXT record payloads", async () => {
       expect(slink.dnsRecordName).toBe("_majik-challenge.youtube.com");
       expect(slink.dnsRecordValue).toBe(`majik-slink-verify=${slink.vCode}`);
     });
