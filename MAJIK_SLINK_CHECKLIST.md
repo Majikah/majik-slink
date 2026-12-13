@@ -34,7 +34,7 @@ This checklist is the execution tracker for MAJIK_SLINK_MASTERPLAN.md. Update it
 - [x] Test stable ML-DSA/SLH-DSA and explicitly experimental Falcon profiles.
 - [x] Keep the default hybrid profile stable and unchanged.
 - [x] Confirm CI, typecheck, tests, build, and npm pack checks pass on Node.js 22.12.0 and 24.
-- [ ] Review PR diff and merge.
+- [x] Review PR diff and merge (PR #7 merged).
 
 ## PR 3 — Serialization and security hardening
 
@@ -49,9 +49,23 @@ This checklist is the execution tracker for MAJIK_SLINK_MASTERPLAN.md. Update it
 - [x] Reject detached SLink envelopes containing unrelated policy, seal, chain-anchor, or file-version metadata.
 - [x] Review defensive-copy, mutation, accessors, prototypes, nesting, and size-limit behavior.
 - [x] Confirm CI, typecheck, tests, build, and npm pack checks pass on Node.js 22.12.0 and 24.
+- [x] Review PR diff and merge (PR #8 merged).
+
+## PR 4 — Final adversarial security hardening
+
+- [ ] Bound URL query-entry counts and reject decoded query control characters.
+- [ ] Snapshot create/verify options through own data descriptors; reject getters, symbols, custom prototypes, and undeclared options.
+- [ ] Harden expected-signer normalization and bound/copy legacy public-key byte arrays.
+- [ ] Require genuine MajikKey private-brand validation; reject forged instances.
+- [ ] Use native URL and binary accessors; snapshot binary input before asynchronous parsing.
+- [ ] Reject polluted Object.prototype at SLink JSON ingress.
+- [ ] Downgrade persisted verified status on untrusted JSON/bundle hydration.
+- [ ] Clear verified_at when state transitions away from verified.
+- [ ] Add deterministic seeded mutation fuzz tests for canonical URL, signature bytes, and timestamp tampering.
+- [ ] Run Node 22.12 and Node 24 CI; typecheck, lint, tests, build, and npm pack --dry-run.
 - [ ] Review PR diff and merge.
 
-## PR 4 — Documentation, parity, and release readiness
+## PR 5 — Documentation, parity, and release readiness
 
 - [ ] Complete algorithm-profile documentation and examples.
 - [ ] Complete the V1-to-V2 migration guide and compatibility matrix.

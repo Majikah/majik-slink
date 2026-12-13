@@ -48,10 +48,38 @@ function jsonStringByteLength(value: string): number {
   return bytes;
 }
 
+const STANDARD_OBJECT_PROTOTYPE_KEYS = new Set([
+  "constructor",
+  "__defineGetter__",
+  "__defineSetter__",
+  "hasOwnProperty",
+  "__lookupGetter__",
+  "__lookupSetter__",
+  "isPrototypeOf",
+  "propertyIsEnumerable",
+  "toLocaleString",
+  "toString",
+  "valueOf",
+  "__proto__",
+]);
+
+function hasUnpollutedObjectPrototype(): boolean {
+  try {
+    const keys = Reflect.ownKeys(Object.prototype);
+    return keys.length === STANDARD_OBJECT_PROTOTYPE_KEYS.size &&
+      keys.every((key) => typeof key === "string" && STANDARD_OBJECT_PROTOTYPE_KEYS.has(key));
+  } catch {
+    return false;
+  }
+}
+
 function assertPlainPrototype(value: object, path: string): void {
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) {
     throw new TypeError(path + " must use a plain object prototype");
+  }
+  if (prototype === Object.prototype && !hasUnpollutedObjectPrototype()) {
+    throw new TypeError(path + " cannot be read while Object.prototype is polluted");
   }
 }
 
@@ -421,22 +449,39 @@ export async function copyBoundedSLinkArtifact(
     const buffer = await Blob.prototype.arrayBuffer.call(input);
     bytes = new Uint8Array(buffer);
   } else if (input instanceof Uint8Array) {
-    size = input.byteLength;
+    const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+    const byteLengthGetter = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteLength")?.get;
+    const byteOffsetGetter = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteOffset")?.get;
+    const bufferGetter = Object.getOwnPropertyDescriptor(typedArrayPrototype, "buffer")?.get;
+    if (!byteLengthGetter || !byteOffsetGetter || !bufferGetter) {
+      throw new TypeError("Native Uint8Array size inspection is unavailable");
+    }
+    size = Number(byteLengthGetter.call(input));
     if (!Number.isSafeInteger(size) || size <= 0 || size > maxBytes) {
       throw new TypeError(
         "Detached MJKSIG artifact must be between 1 and " + maxBytes + " bytes",
       );
     }
+    const backingBuffer = bufferGetter.call(input);
+    if (!(backingBuffer instanceof ArrayBuffer)) {
+      throw new TypeError("Shared-memory MJKSIG artifacts are not supported");
+    }
+    const byteOffset = Number(byteOffsetGetter.call(input));
+    const view = new Uint8Array(backingBuffer, byteOffset, size);
     bytes = new Uint8Array(size);
-    bytes.set(input);
+    bytes.set(view);
   } else if (input instanceof ArrayBuffer) {
-    size = input.byteLength;
+    const byteLengthGetter = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")?.get;
+    if (!byteLengthGetter) {
+      throw new TypeError("Native ArrayBuffer size inspection is unavailable");
+    }
+    size = Number(byteLengthGetter.call(input));
     if (!Number.isSafeInteger(size) || size <= 0 || size > maxBytes) {
       throw new TypeError(
         "Detached MJKSIG artifact must be between 1 and " + maxBytes + " bytes",
       );
     }
-    const view = new Uint8Array(input);
+    const view = new Uint8Array(input, 0, size);
     bytes = new Uint8Array(size);
     bytes.set(view);
   } else {

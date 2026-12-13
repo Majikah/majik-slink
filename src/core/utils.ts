@@ -12,6 +12,7 @@ import {
 } from "./types.js";
 import {
   CANONICAL_PREFIX,
+  MAX_SLINK_QUERY_PARAM_ENTRIES,
   MAX_SLINK_QUERY_PARAM_KEYS,
   MAX_SLINK_QUERY_PARAM_KEY_CHARS,
   MAX_SLINK_URL_CHARS,
@@ -72,7 +73,19 @@ export function assertNonEmptyString(
 
 function getUrlInputValue(input: SLinkUrlInput): string {
   if (typeof input === "string") return input;
-  if (input instanceof URL) return input.href;
+  if (input instanceof URL) {
+    // Bypass caller-defined own/subclass href getters. The native accessor
+    // reads the URL internal slot and rejects Proxy-wrapped impostors.
+    const nativeHrefGetter = Object.getOwnPropertyDescriptor(URL.prototype, "href")?.get;
+    if (!nativeHrefGetter) {
+      throw new MajikSLinkValidationError("Native URL access is unavailable.");
+    }
+    try {
+      return nativeHrefGetter.call(input) as string;
+    } catch (error) {
+      throw new MajikSLinkValidationError("URL must be a genuine URL instance.", error);
+    }
+  }
   throw new MajikSLinkValidationError("URL must be provided as a string or URL instance.");
 }
 
@@ -132,19 +145,44 @@ export function assertValidHttpUrl(value: string): void {
   normalizeSLinkUrlObject(value);
 }
 
+function readNativeMajikKeyState(key: unknown): { fingerprint: string; isLocked: boolean } {
+  const fingerprintGetter = Object.getOwnPropertyDescriptor(MajikKey.prototype, "fingerprint")?.get;
+  const lockedGetter = Object.getOwnPropertyDescriptor(MajikKey.prototype, "isLocked")?.get;
+  if (!fingerprintGetter || !lockedGetter) {
+    throw new TypeError("MajikKey runtime brand accessors are unavailable");
+  }
+  // Both accessors read MajikKey private fields. Calling them directly checks
+  // the real instance brand without evaluating a caller-defined property.
+  const fingerprint = fingerprintGetter.call(key);
+  const isLocked = lockedGetter.call(key);
+  if (typeof fingerprint !== "string" || fingerprint.length === 0) {
+    throw new TypeError("MajikKey fingerprint is invalid");
+  }
+  return { fingerprint, isLocked };
+}
+
 export function assertMajikKey(key: unknown): asserts key is MajikKey {
   if (!key || typeof key !== "object") {
     throw new MajikSLinkValidationError("A MajikKey instance is required.");
   }
-  if (typeof (key as MajikKey).fingerprint !== "string") {
+  try {
+    readNativeMajikKeyState(key);
+  } catch (error) {
     throw new MajikSLinkValidationError(
-      "Provided key does not appear to be a MajikKey (missing fingerprint).",
+      "Provided key is not a genuine MajikKey instance.",
+      error,
     );
   }
 }
 
 export function assertUnlockedKey(key: MajikKey): void {
-  if ((key as MajikKey).isLocked) {
+  let isLocked: boolean;
+  try {
+    isLocked = readNativeMajikKeyState(key).isLocked;
+  } catch (error) {
+    throw new MajikSLinkSigningError("MajikKey runtime state is invalid.", error);
+  }
+  if (isLocked) {
     throw new MajikSLinkSigningError(
       "MajikKey is locked. Call unlock() before creating a MajikSLink.",
     );
@@ -248,7 +286,21 @@ export function parseSLinkUrl(rawUrl: SLinkUrlInput): ParsedSLinkUrl {
   if (!path) path = "/";
 
   const cleanUrl = `${parsedUrl.protocol}//${hostnameStr}${path}`;
-  const queryEntries = Array.from(parsedUrl.searchParams.entries());
+  const queryEntries: [string, string][] = [];
+  for (const [key, value] of parsedUrl.searchParams.entries()) {
+    if (queryEntries.length >= MAX_SLINK_QUERY_PARAM_ENTRIES) {
+      throw new MajikSLinkValidationError(
+        "URL exceeds the maximum supported query-entry count of " +
+          MAX_SLINK_QUERY_PARAM_ENTRIES,
+      );
+    }
+    if (/[\x00-\x1f\x7f]/.test(key) || /[\x00-\x1f\x7f]/.test(value)) {
+      throw new MajikSLinkValidationError(
+        "URL query parameter names and values must not contain control characters.",
+      );
+    }
+    queryEntries.push([key, value]);
+  }
 
   // The default preview canonicalization includes all query parameters.
   const canonical = buildCanonical(

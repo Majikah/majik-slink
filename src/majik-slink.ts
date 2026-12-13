@@ -53,7 +53,6 @@ import {
 } from "./core/input.js";
 import {
   assertMajikKey,
-  assertNonEmptyString,
   assertUnlockedKey,
   buildCanonical,
   defaultVerificationMethod,
@@ -90,23 +89,53 @@ function resolveSLinkSignatureAlgorithms(
 function normalizeExpectedSigner(
   input?: SLinkVerificationKeys,
 ): ExpectedSignerV2 | undefined {
-  if (!input) return undefined;
-  if (Object.prototype.hasOwnProperty.call(input, "keys")) {
-    const expected = input as ExpectedSignerV2;
-    return {
-      signerId: expected.signerId,
-      keys: expected.keys.map((entry) => ({
-        id: entry.id,
-        publicKey: entry.publicKey,
-      })),
-    };
+  if (input === undefined) return undefined;
+
+  // SLink must not read untrusted signer records before Majik Signature sees
+  // them: copy through own data descriptors and validate the exact local shape.
+  const root = readPlainDataObject(input, "SLink expected signer");
+  if (Object.prototype.hasOwnProperty.call(root, "keys")) {
+    const expected = cloneSafeJsonObject(root, "SLink ExpectedSignerV2");
+    assertExactKeys(expected, ["signerId", "keys"], "SLink ExpectedSignerV2");
+    if (typeof expected.signerId !== "string" ||
+      !Array.isArray(expected.keys) ||
+      expected.keys.length < 1 ||
+      expected.keys.length > 32) {
+      throw new TypeError("ExpectedSignerV2 must contain a signerId and a bounded non-empty keys array");
+    }
+    for (let index = 0; index < expected.keys.length; index++) {
+      const entry = expected.keys[index];
+      if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+        throw new TypeError("ExpectedSignerV2.keys[" + index + "] must be a plain key record");
+      }
+      assertExactKeys(
+        entry as Record<string, unknown>,
+        ["id", "publicKey"],
+        "ExpectedSignerV2.keys[" + index + "]",
+      );
+    }
+    return expected as unknown as ExpectedSignerV2;
   }
-  const legacy = input as MajikSignerPublicKeys;
+
+  assertExactKeys(
+    root,
+    ["signerId", "edPublicKey", "mlDsaPublicKey"],
+    "Legacy SLink signer keys",
+  );
+  if (typeof root.signerId !== "string") {
+    throw new TypeError("Legacy signerId must be a string");
+  }
   return {
-    signerId: legacy.signerId,
+    signerId: root.signerId,
     keys: [
-      { id: KeyId.ED25519, publicKey: bytesToBase64(legacy.edPublicKey) },
-      { id: KeyId.ML_DSA_87, publicKey: bytesToBase64(legacy.mlDsaPublicKey) },
+      {
+        id: KeyId.ED25519,
+        publicKey: bytesToBase64(copyLegacyPublicKeyBytes(root.edPublicKey, "edPublicKey")),
+      },
+      {
+        id: KeyId.ML_DSA_87,
+        publicKey: bytesToBase64(copyLegacyPublicKeyBytes(root.mlDsaPublicKey, "mlDsaPublicKey")),
+      },
     ],
   };
 }
@@ -145,6 +174,51 @@ function assertBoundedSLinkString(
 function safeInputErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : "Unknown input error";
   return message.length > 256 ? message.slice(0, 253) + "..." : message;
+}
+
+function readAllowedInputOptions(
+  input: unknown,
+  path: string,
+  allowedFields: readonly string[],
+): Record<string, unknown> {
+  const record = input === undefined
+    ? Object.create(null) as Record<string, unknown>
+    : readPlainDataObject(input, path);
+  const allowed = new Set(allowedFields);
+  const unexpected: string[] = [];
+  for (const field of Object.keys(record)) {
+    if (!allowed.has(field)) unexpected.push(field);
+  }
+  if (unexpected.length > 0) {
+    throw new TypeError(path + " contains unsupported field(s): " + unexpected.join(", "));
+  }
+  return record;
+}
+
+function copyLegacyPublicKeyBytes(value: unknown, field: string): Uint8Array {
+  if (!(value instanceof Uint8Array)) {
+    throw new TypeError(field + " must be a Uint8Array");
+  }
+  const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+  const byteLengthGetter = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteLength")?.get;
+  const byteOffsetGetter = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteOffset")?.get;
+  const bufferGetter = Object.getOwnPropertyDescriptor(typedArrayPrototype, "buffer")?.get;
+  if (!byteLengthGetter || !byteOffsetGetter || !bufferGetter) {
+    throw new TypeError("Native Uint8Array size inspection is unavailable");
+  }
+  const byteLength = Number(byteLengthGetter.call(value));
+  if (!Number.isSafeInteger(byteLength) || byteLength <= 0 || byteLength > 8_192) {
+    throw new TypeError(field + " exceeds the maximum supported public-key size");
+  }
+  const backingBuffer = bufferGetter.call(value);
+  if (!(backingBuffer instanceof ArrayBuffer)) {
+    throw new TypeError(field + " must not use shared memory");
+  }
+  const byteOffset = Number(byteOffsetGetter.call(value));
+  const view = new Uint8Array(backingBuffer, byteOffset, byteLength);
+  const copy = new Uint8Array(byteLength);
+  copy.set(view);
+  return copy;
 }
 
 function parseCanonicalIsoDate(value: unknown, field: string): Date {
@@ -212,6 +286,9 @@ function validateSLinkMetadataRecord(
     parseCanonicalIsoDate(record.verified_at, "verified_at");
   if (record.status === "verified" && verifiedAt === null) {
     throw new TypeError("verified records must include verified_at");
+  }
+  if (record.status !== "verified" && verifiedAt !== null) {
+    throw new TypeError("verified_at must be null unless status is verified");
   }
   const queryParams = normalizeQueryParamsPolicy(record.query_params);
   if (queryParams.mode === "allowlist" || queryParams.mode === "exclude") {
@@ -542,14 +619,24 @@ export class MajikSLink {
     muid: string,
     options?: MajikSLinkCreateOptions,
   ): Promise<MajikSLink> {
-    // ── Validate and normalize inputs ───────────────────────────────────
-    assertNonEmptyString(userId, "userId");
-    assertNonEmptyString(muid, "Majik Universal ID");
+    // ── Validate and normalize caller-controlled inputs ──────────────────
+    const safeOptions = readAllowedInputOptions(
+      options,
+      "MajikSLink create options",
+      ["id", "timestamp", "status", "claimType", "verificationMethod", "queryParams", "algorithms"],
+    );
+    assertBoundedSLinkString(userId, "userId");
+    assertBoundedSLinkString(muid, "Majik Universal ID");
+    const idInput = safeOptions.id;
+    if (idInput !== undefined) assertBoundedSLinkString(idInput, "id");
+
     assertMajikKey(key);
     assertUnlockedKey(key);
 
     // Resolve and freeze the exact requested profile before touching signing keys.
-    const algorithms = resolveSLinkSignatureAlgorithms(options?.algorithms);
+    const algorithms = resolveSLinkSignatureAlgorithms(
+      safeOptions.algorithms as readonly MajikKeyId[] | undefined,
+    );
     const missingAlgorithms = key.missingKeys(algorithms);
     if (missingAlgorithms.length > 0) {
       throw new MajikSLinkSigningError(
@@ -569,7 +656,7 @@ export class MajikSLink {
 
     let queryParams: SLinkQueryParamsPolicy;
     try {
-      queryParams = normalizeQueryParamsPolicy(options?.queryParams);
+      queryParams = normalizeQueryParamsPolicy(safeOptions.queryParams);
     } catch (err) {
       throw new MajikSLinkValidationError(
         'queryParams must be { mode: "all" }, { mode: "none" }, { mode: "allowlist", keys: [...] }, or { mode: "exclude", keys: [...] }.',
@@ -585,16 +672,14 @@ export class MajikSLink {
       urlInfo.queryEntries,
     );
 
-    const id = options?.id ?? generateId();
-    assertBoundedSLinkString(id, "id");
-    assertBoundedSLinkString(userId, "userId");
-    assertBoundedSLinkString(muid, "Majik Universal ID");
+    const id = (idInput as string | undefined) ?? generateId();
 
-    const claimType = options?.claimType ?? "ownership";
+    const claimType = (safeOptions.claimType ?? "ownership") as SLinkClaimType;
     if (claimType !== "ownership" && claimType !== "attribution" && claimType !== "reference") {
       throw new MajikSLinkValidationError("claimType must be ownership, attribution, or reference.");
     }
-    const verificationMethod = options?.verificationMethod ?? defaultVerificationMethod(claimType);
+    const verificationMethod = (safeOptions.verificationMethod ??
+      defaultVerificationMethod(claimType)) as SLinkVerificationMethod;
     if (
       verificationMethod !== null &&
       verificationMethod !== "dns_txt" &&
@@ -608,7 +693,7 @@ export class MajikSLink {
     ) {
       throw new MajikSLinkValidationError("verificationMethod is incompatible with claimType.");
     }
-    const status = options?.status ?? "unverified";
+    const status = (safeOptions.status ?? "unverified") as SLinkVerificationStatus;
     if (status !== "unverified" && status !== "pending") {
       throw new MajikSLinkValidationError(
         "Invalid status: create() may only initialize an SLink as unverified or pending. " +
@@ -623,9 +708,9 @@ export class MajikSLink {
 
     let timestampMs: number;
     try {
-      timestampMs = options?.timestamp === undefined
+      timestampMs = safeOptions.timestamp === undefined
         ? Date.now()
-        : Date.prototype.getTime.call(options.timestamp);
+        : Date.prototype.getTime.call(safeOptions.timestamp);
     } catch (err) {
       throw new MajikSLinkValidationError("timestamp must be a valid Date.", err);
     }
@@ -738,13 +823,23 @@ export class MajikSLink {
    *
    * This does not scrape the target page or check DNS ownership.
    */
+  static #isAuthenticInstance(value: unknown): value is MajikSLink {
+    try {
+      if (!(value instanceof MajikSLink)) return false;
+      void value.#signature;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   static verifySignature(
     slink: MajikSLink | MajikSLinkJSON,
     publicKeys?: SLinkVerificationKeys,
     options?: MajikSLinkVerificationOptions,
   ): Promise<VerificationResultV2> {
     const instance =
-      slink instanceof MajikSLink ? slink : MajikSLink.fromJSON(slink);
+      MajikSLink.#isAuthenticInstance(slink) ? slink : MajikSLink.fromJSON(slink);
     return instance.verify(publicKeys, options);
   }
 
@@ -754,12 +849,19 @@ export class MajikSLink {
    * Omit `publicKeys` for self-contained verification using the keys embedded
    * in the signature. Supply MUID-authenticated keys when identity trust is
    * required. Embedded keys establish cryptographic consistency, not the
-   * real-world identity of the signer.
+   * real-world identity of the signer. The outer `user_id` and `muid` fields
+   * are untrusted routing metadata, not signer credentials; resolve the
+   * expected MUID through an authenticated source and pass its keys here.
    */
   async verify(
     publicKeys?: SLinkVerificationKeys,
     options?: MajikSLinkVerificationOptions,
   ): Promise<VerificationResultV2> {
+    const safeOptions = readAllowedInputOptions(
+      options,
+      "MajikSLink verification options",
+      ["requiredAlgorithms"],
+    );
     const urlInfo = parseUrlInfo(this._url)!;
     const canonical = buildCanonical(
       this._subdomain,
@@ -772,9 +874,11 @@ export class MajikSLink {
     const expectedSigner =
       normalizeExpectedSigner(publicKeys) ??
       embeddedExpectedSigner(this.#signature);
-    const requiredAlgorithms = options?.requiredAlgorithms === undefined
+    const requiredAlgorithms = safeOptions.requiredAlgorithms === undefined
       ? undefined
-      : resolveSLinkSignatureAlgorithms(options.requiredAlgorithms);
+      : resolveSLinkSignatureAlgorithms(
+        safeOptions.requiredAlgorithms as readonly MajikKeyId[],
+      );
 
     const signatureResult = await MajikSignature.verify(
       canonical,
@@ -840,6 +944,7 @@ export class MajikSLink {
       );
     }
     this.#status = "failed";
+    this.#verifiedAtMs = null;
     return this;
   }
 
@@ -848,6 +953,7 @@ export class MajikSLink {
    */
   markSignatureInvalid(): this {
     this.#status = "sig_invalid";
+    this.#verifiedAtMs = null;
     return this;
   }
 
@@ -861,6 +967,7 @@ export class MajikSLink {
       );
     }
     this.#status = "pending";
+    this.#verifiedAtMs = null;
     return this;
   }
 
@@ -909,6 +1016,9 @@ export class MajikSLink {
       );
       return canonical === thisCanonical;
     }
+    if (!MajikSLink.#isAuthenticInstance(other)) {
+      throw new MajikSLinkValidationError("Comparison target must be a genuine MajikSLink instance or a URL.");
+    }
     const otherInfo = parseUrlInfo(other._url)!;
     const thisInfo = parseUrlInfo(this._url)!;
     const otherCanonical = buildCanonical(
@@ -956,9 +1066,11 @@ export class MajikSLink {
   }
 
   /**
-   * Rehydrate a MajikSLink from a plain JSON object (e.g. from a database row).
+   * Rehydrate a MajikSLink from an untrusted plain JSON object (e.g. a database row).
    * Does NOT re-verify the signature — call `verify()` explicitly with
-   * externally-resolved public keys.
+   * externally-resolved public keys. Persisted `verified` state is downgraded
+   * to `unverified`: JSON cannot prove that an external DNS/page challenge was
+   * observed, and that evidence is not part of the signed SLink payload.
    *
    * @throws {MajikSLinkSerializationError} if any required field is missing or malformed.
    */
@@ -1000,8 +1112,10 @@ export class MajikSLink {
         source: json.source as SLinkSource,
         claim_type: json.claim_type as SLinkClaimType,
         verification_method: json.verification_method as SLinkVerificationMethod,
-        status: json.status as SLinkVerificationStatus,
-        verified_at: verifiedAt,
+        status: json.status === "verified"
+          ? "unverified"
+          : json.status as SLinkVerificationStatus,
+        verified_at: json.status === "verified" ? null : verifiedAt,
         signature,
         timestamp,
       }, CONSTRUCTOR_TOKEN);

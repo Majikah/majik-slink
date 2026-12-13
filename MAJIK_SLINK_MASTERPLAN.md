@@ -93,7 +93,23 @@ Export the fixed default profile constant and configurable namespaced KeyIds; re
 
 Set bounded 1 MiB JSON and MJKSIG ceilings with measured profile headroom while remaining below the upstream 16 MiB Signature parser cap; reject unrelated envelope metadata in SLink artifacts; add algorithm-set substitution, key mismatch, unknown ID, reserved ID, KEM rejection, duplicate ID, missing private key, malformed CBOR, tampering, profile-aware budget, and JSON/Base64/detached-CBOR round-trip tests. Majik Signature remains the authority for signature-record structure and CBOR decoding; SLink adds only its application-specific envelope constraints.
 
-### PR 4 — Documentation, parity, and release readiness
+### PR 4 — Final adversarial security hardening
+
+Complete one final SLink-specific security pass without duplicating cryptographic and container tests already owned by Majik Key and Majik Signature:
+
+- Bound decoded URL query-entry counts and reject control characters after URL decoding.
+- Snapshot create/verify option objects through own data descriptors; reject getters, custom prototypes, symbols, and undeclared options.
+- Harden expected-signer normalization so SLink never invokes attacker-controlled getters before Majik Signature validates signer records.
+- Prove MajikKey inputs are genuine instances through native private-brand getters; reject forged prototypes and Proxy wrappers.
+- Read URL and binary artifact state through native platform accessors; copy input bytes before asynchronous parsing and reject shared-memory artifacts.
+- Reject polluted Object.prototype at SLink JSON ingress.
+- Treat persisted `verified` status as untrusted metadata and downgrade it during JSON/bundle hydration until the application re-runs its external DNS/page challenge.
+- Clear stale verification timestamps on non-verified state transitions.
+- Add deterministic, seeded SLink-specific mutation fuzzing for URL/canonical payload, signature-byte, and timestamp tampering.
+
+Majik Signature continues to own algorithm/key/signature validation and MJKSIG CBOR parsing. Majik Key continues to own key material and key-instance lifecycle. SLink adds only URL, metadata, option, and trust-boundary protections.
+
+### PR 5 — Documentation, parity, and release readiness
 
 Complete README/API reference, migration guide, examples, changelog, package exports, CI, release checks, and versioning. Validate npm package contents. Release SLink 2.0.0 only after all required PRs are merged and CI passes.
 
@@ -109,4 +125,5 @@ Complete README/API reference, migration guide, examples, changelog, package exp
 - No KEM or non-signature KeyId is accepted as a signing algorithm.
 - Tampered URL, query policy, signature bytes, key IDs, signer keys, hash, and verification code are rejected.
 - MUID identity verification remains separate from embedded-key self-consistency.
+- A persisted `verified` status is never trusted after untrusted JSON/bundle hydration; external challenge evidence must be re-established by the application.
 - npm pack --dry-run confirms documented package files and exports.
