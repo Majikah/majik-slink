@@ -2,11 +2,11 @@
 
 [![Developed by Zelijah](https://img.shields.io/badge/Developed%20by-Zelijah-red?logo=github&logoColor=white)](https://www.thezelijah.world) ![GitHub Sponsors](https://img.shields.io/github/sponsors/jedlsf?style=plastic&label=Sponsors) ![npm](https://img.shields.io/npm/v/@majikah/majik-slink) ![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)
 
-**Majik SLink** is a TypeScript library for cryptographically binding a Majik identity to a public URL. It supports ownership, attribution, and reference claims, with deterministic URL canonicalization and hybrid Ed25519 + ML-DSA-87 signatures through `@majikah/majik-signature`.
+**Majik SLink** is a TypeScript library for cryptographically binding a Majik identity to a public URL. It supports ownership, attribution, and reference claims, with deterministic URL canonicalization and crypto-agile signatures through `@majikah/majik-signature`. Its fixed default profile is hybrid Ed25519 + ML-DSA-87; callers may explicitly select other implemented signature-purpose KeyIds.
 
 ## Architecture
 
-A `MajikSLink` holds a complete `MajikSignatureRecordV2`. New records use Signature V2 and the default Ed25519 + ML-DSA-87 profile. Legacy V1 signature records are accepted and normalized to V2 with their original payload version preserved; they are not re-signed. The signed canonical URL remains on the `majik-slink-v1:` format because the signature-protocol migration does not change URL identity or canonical bytes. The signature embeds algorithm-tagged public keys, allowing standalone verification without first resolving keys from MUID.
+A `MajikSLink` holds a complete `MajikSignatureRecordV2`. New records use Signature V2 and, by default, the fixed Ed25519 + ML-DSA-87 profile exported as `DEFAULT_SLINK_SIGNATURE_ALGORITHMS`. Callers can select an exact set of registered signature-purpose KeyIds per SLink. Legacy V1 signature records are accepted and normalized to V2 with their original payload version preserved; they are not re-signed. The signed canonical URL remains on the `majik-slink-v1:` format because signature algorithms do not change URL identity or canonical bytes. The signature embeds algorithm-tagged public keys, allowing standalone verification without first resolving keys from MUID.
 
 For cloud persistence, keep metadata and the cryptographic artifact separate:
 
@@ -22,7 +22,8 @@ The SDK does not depend on Supabase, Cloudflare, R2, or a particular storage pro
 - Query parameter names are matched case-sensitively after URLSearchParams decoding; duplicate selected entries and their original order are preserved.
 - Fragments and embedded credentials are excluded; credential-bearing URLs are rejected.
 - Claim types: `ownership`, `attribution`, and `reference`.
-- Self-contained hybrid signatures: full Ed25519 and ML-DSA-87 public keys are embedded in the signature record.
+- Crypto-agile Signature V2 profiles using Majik Key's namespaced KeyIds and Majik Signature's handler registry; the default remains Ed25519 + ML-DSA-87.
+- Self-contained signatures: algorithm-tagged public keys for every selected profile are embedded in the signature record.
 - Offline cryptographic verification with embedded public keys.
 - Optional identity verification against externally authenticated MUID public keys.
 - Metadata-only database projections and detached CBOR-based `.mjksig` artifacts.
@@ -99,6 +100,52 @@ const withoutTracking = await MajikSLink.create(url, key, userId, muid, {
 ```
 
 With `exclude`, every parameter except the listed decoded names is signed. This is the inverse of `allowlist`. Exclude all query values with `{ mode: "none" }`. All four modes are persisted in `query_params` and cryptographically bound to the signature. `generateChallenge(url, policy)` accepts the same optional policy so previews match the eventual SLink.
+
+### Choose a signature profile
+
+New SLinks use the fixed hybrid profile exported by the package:
+
+```typescript
+import {
+  DEFAULT_SLINK_SIGNATURE_ALGORITHMS,
+  MajikSLink,
+} from "@majikah/majik-slink";
+
+const slink = await MajikSLink.create(url, key, userId, muid);
+console.log(DEFAULT_SLINK_SIGNATURE_ALGORITHMS);
+// ["classic:ed25519", "pq:ml-dsa-87"]
+console.log(slink.algorithms);
+console.log(slink.signerId);
+```
+
+Select a different registered signature profile by passing namespaced Majik Key IDs:
+
+```typescript
+import { KeyId, MajikKey } from "@majikah/majik-key";
+import { MajikSLink } from "@majikah/majik-slink";
+
+const mnemonic = await MajikKey.generateMnemonic();
+const key = await MajikKey.create(
+  mnemonic,
+  "my-passphrase",
+  "My Signing Key",
+  { keys: [KeyId.ML_DSA_65] },
+);
+
+const slink = await MajikSLink.create(url, key, userId, muid, {
+  algorithms: [KeyId.ML_DSA_65],
+});
+
+const verified = await slink.verify(undefined, {
+  requiredAlgorithms: [KeyId.ML_DSA_65],
+});
+```
+
+The selected set is used exactly as supplied after canonical registry ordering. SLink does not silently add the default pair or substitute an algorithm. Selected keys must already exist on the unlocked `MajikKey`; provision optional keys with `MajikKey.create(..., { keys })` or `key.addKeys(...)` before signing. Majik Signature's registry is authoritative: unknown, duplicate, reserved, unsupported, unimplemented, KEM, key-agreement, and wallet KeyIds are rejected. Stable SLH-DSA profiles are available where registered; experimental profiles such as Falcon must be selected explicitly.
+
+`requiredAlgorithms` is an exact verification policy, not a minimum or subset requirement: the signature record's complete algorithm set must match. It can be passed as the second argument to `slink.verify()` or the third argument to `MajikSLink.verifySignature()`. The same option is accepted by `markVerified()`.
+
+Changing a signing profile does not change the SLink record schema, bundle wrapper, canonical URL prefix, hash, or verification code. Algorithm IDs are committed by the nested Signature V2 record.
 
 ### URL utilities
 
@@ -296,7 +343,7 @@ The record version (2), bundle wrapper version (1), MJKSIG container version, an
 | `MajikSLink.create()` | Create and sign a SLink |
 | `MajikSLink.generateChallenge()` | Generate URL challenge metadata without signing |
 | `await slink.verify()` | Verify with embedded V2 keys |
-| `await slink.verify(expectedSigner)` | Verify against trusted algorithm-tagged keys, such as keys resolved through MUID |
+| `await slink.verify(expectedSigner, options)` | Verify against trusted keys and optionally require an exact algorithm set |
 | `await MajikSLink.verifySignature()` | Static full-JSON V2 verification, with V1 input compatibility |
 | `slink.toJSON()` | Export full JSON with the complete signature |
 | `MajikSLink.fromJSON()` | Reconstruct from full JSON |
@@ -309,7 +356,7 @@ The record version (2), bundle wrapper version (1), MJKSIG container version, an
 
 SLink has two distinct verification concerns:
 
-1. **Cryptographic validity:** the embedded algorithm-tagged public keys verify the Signature V2 record over the canonical SLink URL. The default record includes Ed25519 and ML-DSA-87.
+1. **Cryptographic validity:** the embedded algorithm-tagged public keys verify the Signature V2 record over the canonical SLink URL. The fixed default record includes Ed25519 and ML-DSA-87; explicitly selected profiles are recorded and verified as their own exact algorithm sets.
 2. **Identity and claim validity:** an application authenticates the signer keys through MUID and independently checks the DNS TXT or page-content challenge according to the claim type.
 
 Do not treat embedded public keys as proof of real-world identity. The SDK makes offline cryptographic verification possible; the application remains responsible for authenticating the MUID-to-key relationship and the URL-control claim.

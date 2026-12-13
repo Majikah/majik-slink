@@ -1,5 +1,7 @@
 // ─── Constants ────────────────────────────────────────────────────────────────
 
+import { KeyId, type KeyId as MajikKeyId } from "@majikah/majik-key";
+
 /** Current MajikSLink JSON/model version. */
 export const SLINK_VERSION = 2 as const;
 
@@ -12,6 +14,15 @@ export const CANONICAL_VERSION = 1 as const;
 export const CANONICAL_PREFIX = "majik-slink-v1:" as const;
 export const CODE_PREFIX = "majik-slink:" as const;
 export const CODE_HEX_LENGTH = 32 as const; // chars from the 64-char SHA-256 hex digest
+
+/**
+ * Fixed default SLink signing profile. This snapshot deliberately does not
+ * follow future changes to Majik Signature's package-level default.
+ */
+export const DEFAULT_SLINK_SIGNATURE_ALGORITHMS: readonly MajikKeyId[] = Object.freeze([
+  KeyId.ED25519,
+  KeyId.ML_DSA_87,
+]);
 
 // ─── Untrusted-input limits ───────────────────────────────────────────────────
 

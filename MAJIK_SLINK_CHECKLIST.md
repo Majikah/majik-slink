@@ -18,8 +18,8 @@ This checklist is the execution tracker for MAJIK_SLINK_MASTERPLAN.md. Update it
 - [x] Update README, API reference, and changelog.
 - [x] Add the master plan and forward checklist.
 - [x] Add regression coverage for V1 JSON and detached-artifact migration.
-- [ ] Confirm CI, typecheck, tests, build, and npm pack checks pass.
-- [ ] Review PR diff and merge.
+- [x] Confirm CI, typecheck, tests, build, and npm pack checks pass.
+- [x] Review PR diff and merge (PR #6 merged).
 
 ## PR 2 — Crypto-agile signing profiles
 
