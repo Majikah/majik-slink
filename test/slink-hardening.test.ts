@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type { MajikKey } from "@majikah/majik-key";
 import {
   MajikSignature,
-  MajikSignatureEnvelope,
+  MajikSignatureEnvelopeV2,
   MJKSIG_CBOR_VERSION,
   MJKSIG_HEADER_LEN,
   MJKSIG_MAGIC,
@@ -243,7 +243,7 @@ describe("SLink hostile-input and serialization hardening", () => {
       expect(getterCalled).toBe(false);
     });
 
-    it("rejects invalid claim and verification-method combinations", () => {
+    it("rejects invalid claim and verification-method combinations", async () => {
       const referenceWithDns = {
         ...slink.toJSON(),
         claim_type: "reference",
@@ -389,7 +389,7 @@ describe("SLink hostile-input and serialization hardening", () => {
       );
     });
 
-    it("requires a well-formed SHA-256 hash and a verification code that matches it", () => {
+    it("requires a well-formed SHA-256 hash and a verification code that matches it", async () => {
       const malformedHash = { ...slink.toJSON(), hash: "z".repeat(64) };
       expect(() => MajikSLink.fromJSON(malformedHash)).toThrow(
         MajikSLinkSerializationError,
@@ -411,11 +411,11 @@ describe("SLink hostile-input and serialization hardening", () => {
       };
       const restored = MajikSLink.fromJSON(forged);
       expect((await restored.verify()).valid).toBe(false);
-      expect(MajikSLink.verifySignature(forged).valid).toBe(false);
+      expect((await MajikSLink.verifySignature(forged)).valid).toBe(false);
       await expect(restored.markVerified()).rejects.toThrow(/signature and canonical hash/i);
     });
 
-    it("prevents runtime callers from bypassing the validated factory constructor", () => {
+    it("prevents runtime callers from bypassing the validated factory constructor", async () => {
       expect(() => new (MajikSLink as any)({})).toThrow(
         /validated factory methods/i,
       );
@@ -584,7 +584,7 @@ describe("SLink hostile-input and serialization hardening", () => {
       expect(nestedGetterCalled).toBe(false);
     });
 
-    it("rejects cyclic, exotic-prototype, sparse-array, symbol, and prototype-polluting inputs", () => {
+    it("rejects cyclic, exotic-prototype, sparse-array, symbol, and prototype-polluting inputs", async () => {
       const cyclic = slink.toJSON() as any;
       cyclic.self = cyclic;
       expect(() => MajikSLink.fromJSON(cyclic)).toThrow(
@@ -736,11 +736,11 @@ describe("SLink hostile-input and serialization hardening", () => {
         "slink-security-user",
         "slink-security-muid",
       );
-      const multi = MajikSignatureEnvelope.empty()
+      const multi = MajikSignatureEnvelopeV2.empty()
         .withSignature(slink.signatureJSON)
         .withSignature(other.signatureJSON)
         .toMJKSIG();
-      const parsedMulti = await MajikSignatureEnvelope.fromMJKSIG(
+      const parsedMulti = await MajikSignatureEnvelopeV2.fromMJKSIG(
         new Uint8Array(await multi.arrayBuffer()),
       );
       expect(parsedMulti.signatures).toHaveLength(2);
@@ -769,7 +769,7 @@ describe("SLink hostile-input and serialization hardening", () => {
       );
     });
 
-    it("rejects invalid UTF-8, deeply nested JSON, and oversized Base64 before hydration", () => {
+    it("rejects invalid UTF-8, deeply nested JSON, and oversized Base64 before hydration", async () => {
       const invalidUtf8 = btoa(String.fromCharCode(0xff));
       expect(() => MajikSLink.deserialize(invalidUtf8)).toThrow(
         MajikSLinkSerializationError,

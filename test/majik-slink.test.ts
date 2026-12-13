@@ -472,7 +472,10 @@ describe("MajikSLink Class Unit Tests", () => {
       const json = slink.toJSON();
       expect(typeof json).toBe("object");
       expect(json.signature.signerId).toBe(keyA.fingerprint);
-      expect(json.signature.signerEdPublicKey).toBeDefined();
+      expect(json.signature.keys.map((entry) => entry.id)).toEqual([
+        "classic:ed25519",
+        "pq:ml-dsa-87",
+      ]);
 
       const hydrated = MajikSLink.fromJSON(json);
       expect(hydrated).toBeInstanceOf(MajikSLink);
