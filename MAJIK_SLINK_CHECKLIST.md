@@ -48,7 +48,7 @@ This checklist is the execution tracker for MAJIK_SLINK_MASTERPLAN.md. Update it
 - [x] Confirm verification code and canonical URL hashes remain independent of signing profile.
 - [x] Reject detached SLink envelopes containing unrelated policy, seal, chain-anchor, or file-version metadata.
 - [x] Review defensive-copy, mutation, accessors, prototypes, nesting, and size-limit behavior.
-- [ ] Confirm CI, typecheck, tests, build, and npm pack checks pass.
+- [x] Confirm CI, typecheck, tests, build, and npm pack checks pass on Node.js 22.12.0 and 24.
 - [ ] Review PR diff and merge.
 
 ## PR 4 — Documentation, parity, and release readiness
