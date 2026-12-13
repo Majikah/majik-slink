@@ -14,6 +14,7 @@ import {
   type FileLike,
   type MajikSignerPublicKeys,
   type VerificationResultV2,
+  bytesToBase64,
 } from "@majikah/majik-signature";
 import {
   MajikSLinkConstructorOptions,
@@ -83,8 +84,8 @@ function normalizeExpectedSigner(
   return {
     signerId: legacy.signerId,
     keys: [
-      { id: KeyId.ED25519, publicKey: legacy.signerEdPublicKey },
-      { id: KeyId.ML_DSA_87, publicKey: legacy.signerMlDsaPublicKey },
+      { id: KeyId.ED25519, publicKey: bytesToBase64(legacy.edPublicKey) },
+      { id: KeyId.ML_DSA_87, publicKey: bytesToBase64(legacy.mlDsaPublicKey) },
     ],
   };
 }
