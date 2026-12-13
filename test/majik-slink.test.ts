@@ -404,14 +404,14 @@ describe("MajikSLink Class Unit Tests", () => {
       expect(result.signerId).toBe(keyA.fingerprint);
     });
 
-    it("should also verify against externally supplied authenticated public keys", () => {
-      const result = slink.verify(publicKeysA);
+    it("should also verify against externally supplied authenticated public keys", async () => {
+      const result = await slink.verify(publicKeysA);
       expect(result.valid).toBe(true);
       expect(result.signerId).toBe(keyA.fingerprint);
     });
 
-    it("should fail when externally supplied public keys do not match the signer", () => {
-      const result = slink.verify(publicKeysB);
+    it("should fail when externally supplied public keys do not match the signer", async () => {
+      const result = await slink.verify(publicKeysB);
       expect(result.valid).toBe(false);
     });
 
@@ -655,7 +655,7 @@ describe("MajikSLink Class Unit Tests", () => {
       );
     });
 
-    it("should throw a Serialization Error for an invalid claim_type", () => {
+    it("should throw a Serialization Error for an invalid claim_type", async () => {
       const json = slink.toJSON();
       (json as any).claim_type = "invalid_claim";
       expect(() => MajikSLink.fromJSON(json)).toThrow(
@@ -686,7 +686,7 @@ describe("MajikSLink Class Unit Tests", () => {
       );
     });
 
-    it("should split the hash into correct OTP-style code chunks (.codeChunks)", () => {
+    it("should split the hash into correct OTP-style code chunks (.codeChunks)", async () => {
       const chunks = slink.codeChunks;
       expect(chunks.length).toBe(CODE_HEX_LENGTH / 4); // Should have 8 chunks of 4 characters each
       expect(chunks.join("")).toBe(slink.hash.slice(0, CODE_HEX_LENGTH));

@@ -71,7 +71,7 @@ describe("SLink hostile-input and serialization hardening", () => {
   describe("strict full and compact JSON schemas", () => {
     it("accepts the exact full and compact record contracts", async () => {
       const restored = MajikSLink.fromJSON(slink.toJSON());
-      expect(restored.verify().valid).toBe(true);
+      expect((await restored.verify()).valid).toBe(true);
       expect(restored.toCompact()).toEqual(compact);
       await expect(MajikSLink.fromBundle(compact, artifactBytes)).resolves.toBeInstanceOf(
         MajikSLink,
@@ -97,7 +97,7 @@ describe("SLink hostile-input and serialization hardening", () => {
         mode: "allowlist",
         keys: ["id", "v"],
       });
-      expect(restored.verify().valid).toBe(true);
+      expect((await restored.verify()).valid).toBe(true);
     });
 
     it("rejects unknown, missing, compact-only, and signature-injected fields", async () => {
@@ -203,7 +203,7 @@ describe("SLink hostile-input and serialization hardening", () => {
         query_params: { mode: "none" },
       };
       const restored = MajikSLink.fromJSON(changedFull);
-      expect(restored.verify().valid).toBe(false);
+      expect((await restored.verify()).valid).toBe(false);
 
       const changedCompact = {
         ...signed.toCompact(),
@@ -263,7 +263,7 @@ describe("SLink hostile-input and serialization hardening", () => {
       );
     });
 
-    it("rejects ownership records with no method and impossible verified states", () => {
+    it("rejects ownership records with no method and impossible verified states", async () => {
       const ownershipWithoutMethod = {
         ...slink.toJSON(),
         verification_method: null,
@@ -401,7 +401,7 @@ describe("SLink hostile-input and serialization hardening", () => {
       );
     });
 
-    it("checks stored hash and verification code when verifying a full JSON record", () => {
+    it("checks stored hash and verification code when verifying a full JSON record", async () => {
       const tampered = slink.toJSON();
       const replacementHash = "0".repeat(64);
       const forged = {
@@ -410,9 +410,9 @@ describe("SLink hostile-input and serialization hardening", () => {
         v_code: "majik-slink:" + replacementHash.slice(0, 32),
       };
       const restored = MajikSLink.fromJSON(forged);
-      expect(restored.verify().valid).toBe(false);
+      expect((await restored.verify()).valid).toBe(false);
       expect(MajikSLink.verifySignature(forged).valid).toBe(false);
-      expect(() => restored.markVerified()).toThrow(/signature and canonical hash/i);
+      await expect(restored.markVerified()).rejects.toThrow(/signature and canonical hash/i);
     });
 
     it("prevents runtime callers from bypassing the validated factory constructor", () => {
@@ -421,7 +421,7 @@ describe("SLink hostile-input and serialization hardening", () => {
       );
     });
 
-    it("rejects oversized object graphs and object-key floods before expensive reconstruction", () => {
+    it("rejects oversized object graphs and object-key floods before expensive reconstruction", async () => {
       const oversized = {
         ...slink.toJSON(),
         id: "x".repeat(MAX_SLINK_JSON_BYTES + 1),
@@ -493,7 +493,7 @@ describe("SLink hostile-input and serialization hardening", () => {
         "slink-security-muid",
         { claimType: "reference" },
       );
-      expect(() => reference.markVerified()).toThrow(/reference claims cannot/i);
+      await expect(reference.markVerified()).rejects.toThrow(/reference claims cannot/i);
       expect(() => reference.markPending()).toThrow(/reference claims do not have/i);
       expect(() => reference.markFailed()).toThrow(/reference claims do not have/i);
       await expect(
@@ -620,7 +620,7 @@ describe("SLink hostile-input and serialization hardening", () => {
       expect(({} as any).polluted).toBeUndefined();
     });
 
-    it("rejects excessive nesting inside the embedded signature object", () => {
+    it("rejects excessive nesting inside the embedded signature object", async () => {
       const deeplyNested = slink.toJSON() as any;
       let nested: Record<string, unknown> = {};
       for (let index = 0; index < 24; index++) {
@@ -646,7 +646,7 @@ describe("SLink hostile-input and serialization hardening", () => {
       expect(nativeBlobRestored.id).toBe(slink.id);
 
       const blobRestored = await MajikSLink.fromBundle(compact, bundle.mjksig);
-      expect(blobRestored.verify().valid).toBe(true);
+      expect((await blobRestored.verify()).valid).toBe(true);
 
       const backing = new Uint8Array(artifactBytes.byteLength + 14);
       backing.fill(0xff);
@@ -789,7 +789,7 @@ describe("SLink hostile-input and serialization hardening", () => {
   });
 
   describe("defensive copies and instance immutability", () => {
-    it("freezes the public object while preserving controlled status methods", () => {
+    it("freezes the public object while preserving controlled status methods", async () => {
       expect(Object.isFrozen(slink)).toBe(true);
       expect(() => {
         (slink as any)._hash = "tampered";
@@ -798,10 +798,10 @@ describe("SLink hostile-input and serialization hardening", () => {
       const pending = slink.markPending();
       expect(pending).toBe(slink);
       expect(slink.status).toBe("pending");
-      expect(slink.verify().valid).toBe(true);
+      expect((await slink.verify()).valid).toBe(true);
     });
 
-    it("returns defensive copies of signature and JSON snapshots", () => {
+    it("returns defensive copies of signature and JSON snapshots", async () => {
       const exposedSignature = slink.signature;
       expect(exposedSignature).not.toBe(slink.signature);
       const exposedJSON = slink.signatureJSON as any;
@@ -830,10 +830,10 @@ describe("SLink hostile-input and serialization hardening", () => {
         "slink-security-muid",
       );
 
-      expect(() => created.markVerified(mismatchedKeys)).toThrow(
+      await expect(created.markVerified(mismatchedKeys)).rejects.toThrow(
         /signature and canonical hash/i,
       );
-      created.markVerified(matchingKeys);
+      await created.markVerified(matchingKeys);
       expect(created.status).toBe("verified");
       expect(created.verifiedAt).toBeInstanceOf(Date);
     });
@@ -854,7 +854,7 @@ describe("SLink hostile-input and serialization hardening", () => {
       exposedTimestamp.setUTCFullYear(2002);
       expect(created.timestamp.toISOString()).toBe("2026-12-02T00:00:00.000Z");
 
-      created.markVerified();
+      await created.markVerified();
       const exposedVerifiedAt = created.verifiedAt!;
       exposedVerifiedAt.setUTCFullYear(2003);
       expect(created.verifiedAt!.getUTCFullYear()).not.toBe(2003);
