@@ -14,6 +14,7 @@ A valid SLink signature proves that the selected signing keys signed the canonic
 
 [![Click here for the full API reference](https://img.shields.io/badge/Click_here_for_the_full_API_reference-EA7F05?style=for-the-badge)](./API_REFERENCE.md)
 
+[![Majik SLink](https://github.com/user-attachments/assets/f19b364d-2528-4dbe-b322-b37dfefdbd13)](https://majikah.solutions/products/majik-slink)
 
 ---
 
