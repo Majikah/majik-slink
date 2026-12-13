@@ -16,6 +16,8 @@ A valid SLink signature proves that the selected signing keys signed the canonic
 
 [![Majik SLink](https://github.com/user-attachments/assets/f19b364d-2528-4dbe-b322-b37dfefdbd13)](https://majikah.solutions/products/majik-slink)
 
+[![Click here to learn more about MajikSLink](https://img.shields.io/badge/Learn_more_about_MajikSLink-EA7F05?style=for-the-badge)](https://majikah.solutions/products/majik-slink) [![Click here to learn more about MajikUniversalID](https://img.shields.io/badge/Learn_more_about_Majik_Universal_ID-EA7F05?style=for-the-badge)](https://majikah.solutions/products/majik-universal-id)
+
 ---
 
 ## At a glance
