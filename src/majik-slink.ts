@@ -1088,6 +1088,15 @@ export class MajikSLink {
 
       const artifactBytes = await copyBoundedSLinkArtifact(artifactInput, MAX_SLINK_MJKSIG_BYTES);
       const envelope = await MajikSignatureEnvelopeV2.fromMJKSIG(artifactBytes);
+      const envelopeJSON = envelope.toJSON();
+      const unsupportedEnvelopeFields = Object.keys(envelopeJSON).filter(
+        (field) => field !== "version" && field !== "alg" && field !== "signatures",
+      );
+      if (envelopeJSON.version !== 2 || unsupportedEnvelopeFields.length > 0) {
+        throw new TypeError(
+          "A MajikSLink detached artifact must not contain envelope-level policy, seal, chain-anchor, or file-version metadata.",
+        );
+      }
       if (envelope.signatures.length !== 1) {
         throw new TypeError("A MajikSLink artifact must contain exactly one signature.");
       }

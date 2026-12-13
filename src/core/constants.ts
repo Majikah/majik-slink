@@ -27,12 +27,12 @@ export const DEFAULT_SLINK_SIGNATURE_ALGORITHMS: readonly MajikKeyId[] = Object.
 // ─── Untrusted-input limits ───────────────────────────────────────────────────
 
 /** Maximum UTF-8 JSON size accepted by full and compact SLink ingress. */
-export const MAX_SLINK_JSON_BYTES = 256 * 1024;
+export const MAX_SLINK_JSON_BYTES = 1 * 1024 * 1024;
 /** Maximum Base64 characters accepted by the full-JSON transport decoder. */
 export const MAX_SLINK_JSON_BASE64_CHARS =
   Math.ceil(MAX_SLINK_JSON_BYTES / 3) * 4;
 /** Maximum complete detached MJKSIG artifact size accepted by SLink. */
-export const MAX_SLINK_MJKSIG_BYTES = 256 * 1024;
+export const MAX_SLINK_MJKSIG_BYTES = 1 * 1024 * 1024;
 /** Maximum raw URL length accepted by SLink URL entry points. */
 export const MAX_SLINK_URL_CHARS = 8_192;
 /** Maximum allowlisted query parameter names accepted by a SLink policy. */

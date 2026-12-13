@@ -38,15 +38,18 @@ This checklist is the execution tracker for MAJIK_SLINK_MASTERPLAN.md. Update it
 
 ## PR 3 — Serialization and security hardening
 
-- [ ] Review JSON and MJKSIG size ceilings against permitted signature sizes.
-- [ ] Keep ceilings strict and reject oversized artifacts before expensive parsing.
-- [ ] Add malformed signature-record and malformed CBOR tests.
-- [ ] Add algorithm/key-ID substitution and mismatched public-key tests.
-- [ ] Add missing-key and unsupported-algorithm tests.
-- [ ] Add requiredAlgorithms policy enforcement tests.
-- [ ] Add full JSON, compact JSON, Base64, and detached bundle round-trips for each supported profile.
-- [ ] Confirm verification code and canonical URL hashes remain independent of signing profile.
-- [ ] Review defensive-copy, mutation, accessors, prototypes, nesting, and size-limit behavior.
+- [x] Review JSON and MJKSIG size ceilings against permitted signature sizes; set 1 MiB SLink-specific bounds with measured registered-profile headroom.
+- [x] Keep ceilings strict and reject oversized artifacts before expensive parsing; retain a ceiling well below Majik Signature's 16 MiB parser limit.
+- [x] Add malformed signature-record and malformed CBOR tests, including multiple top-level CBOR items and invalid envelope shape.
+- [x] Add algorithm/key-ID substitution and mismatched public-key tests, including equal-size algorithm substitutions.
+- [x] Add missing-key, unknown, reserved, duplicate, KEM, and unsupported-algorithm tests.
+- [x] Add requiredAlgorithms policy enforcement tests (exact-set match and mismatch remain covered).
+- [x] Add full JSON, Base64, and detached bundle round-trips for default, ML-DSA, SLH-DSA, and experimental Falcon profiles.
+- [x] Confirm verification code and canonical URL hashes remain independent of signing profile.
+- [x] Reject detached SLink envelopes containing unrelated policy, seal, chain-anchor, or file-version metadata.
+- [x] Review defensive-copy, mutation, accessors, prototypes, nesting, and size-limit behavior.
+- [x] Confirm CI, typecheck, tests, build, and npm pack checks pass on Node.js 22.12.0 and 24.
+- [ ] Review PR diff and merge.
 
 ## PR 4 — Documentation, parity, and release readiness
 

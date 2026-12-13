@@ -89,9 +89,9 @@ Upgrade Majik Key and Majik Signature dependencies; write immutable Signature V2
 
 Export the fixed default profile constant and configurable namespaced KeyIds; resolve only registered signature handlers; validate selected keys by purpose, status, availability, and key presence; expose algorithm/signer metadata; support trusted V2 descriptors and exact required-algorithm policy end to end. Test stable SLH-DSA and explicitly selected experimental Falcon profiles. No outer SLink schema or canonical-payload change is introduced.
 
-### PR 3 — Serialization and security hardening
+### PR 3 — Serialization and security hardening (implemented in this PR)
 
-Review size budgets for permitted algorithms; harden V2/legacy parser boundaries; add algorithm-set substitution, key mismatch, unknown ID, reserved ID, KEM rejection, missing private key, malformed CBOR, and tampering tests; validate detached-artifact and full/compact JSON round-trips.
+Set bounded 1 MiB JSON and MJKSIG ceilings with measured profile headroom while remaining below the upstream 16 MiB Signature parser cap; reject unrelated envelope metadata in SLink artifacts; add algorithm-set substitution, key mismatch, unknown ID, reserved ID, KEM rejection, duplicate ID, missing private key, malformed CBOR, tampering, profile-aware budget, and JSON/Base64/detached-CBOR round-trip tests. Majik Signature remains the authority for signature-record structure and CBOR decoding; SLink adds only its application-specific envelope constraints.
 
 ### PR 4 — Documentation, parity, and release readiness
 

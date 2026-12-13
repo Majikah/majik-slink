@@ -309,8 +309,8 @@ The limits are deliberately lower than the generic Majik Signature envelope ceil
 
 | Exported constant | Current limit | Applied to |
 |---|---:|---|
-| MAX_SLINK_JSON_BYTES | 256 KiB | Full and compact JSON ingress and full JSON serialization |
-| MAX_SLINK_MJKSIG_BYTES | 256 KiB | Complete detached MJKSIG artifact, including its header |
+| MAX_SLINK_JSON_BYTES | 1 MiB | Full and compact JSON ingress and full JSON serialization |
+| MAX_SLINK_MJKSIG_BYTES | 1 MiB | Complete detached MJKSIG artifact, including its header |
 | MAX_SLINK_URL_CHARS | 8,192 | Original URL and normalized path inputs |
 | MAX_SLINK_IDENTIFIER_CHARS | 256 | SLink ID, user ID, and MUID |
 | MAX_SLINK_JSON_DEPTH | 16 | Caller-supplied JSON object nesting |
@@ -321,7 +321,7 @@ All limits are enforced before expensive cryptographic reconstruction or binary 
 ### Parsing and verification guarantees
 
 - MajikSLink.fromJSON() accepts only a plain, data-only object with the exact full-record schema. It copies the object and rejects accessors, cycles, sparse arrays, symbols, exotic prototypes, forbidden prototype-related keys, non-finite numbers, excessive nesting, and oversized data.
-- MajikSLink.fromBundle() validates the compact schema before reading the artifact. It checks the artifact size before reading it, accepts only Blob, File, Uint8Array, or ArrayBuffer, requires exactly one SLink signature, verifies the signature, and recomputes the canonical URL hash and verification code.
+- MajikSLink.fromBundle() validates the compact schema before reading the artifact. It checks the artifact size before reading it, accepts only Blob, File, Uint8Array, or ArrayBuffer, requires a single-signature envelope with no unrelated policy, seal, chain-anchor, or file-version metadata, verifies the signature, and recomputes the canonical URL hash and verification code.
 - MajikSLink.deserialize() requires canonical Base64 and valid UTF-8, applies encoded/decoded size ceilings, then validates the full JSON schema.
 - fromJSON() validates record structure and signature shape but does not itself establish signer identity or complete cryptographic trust. Await verify(); when signer identity matters, supply an MUID-authenticated ExpectedSignerV2 descriptor (or the legacy V1 MUID key descriptor, which is converted to V2 form). DNS TXT or page-content proof remains a separate application-level check.
 - The v1 canonical payload covers registered domain, subdomain, path, the normalized `query_params` policy, and the selected query name/value pairs. The default `{ mode: "all" }` signs every query entry. `{ mode: "allowlist", keys: ["v"] }` signs only matching YouTube video IDs and ignores unlisted tracking or context parameters. `{ mode: "exclude", keys: ["utm_source", "ref"] }` signs every query entry except those named keys. `{ mode: "none" }` signs no query values. The policy itself is included in the canonical payload, so changing it invalidates the signature.
