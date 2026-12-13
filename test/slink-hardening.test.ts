@@ -786,7 +786,7 @@ describe("SLink hostile-input and serialization hardening", () => {
       const signature = slink.signatureJSON;
       const envelope = MajikSignatureEnvelopeV2.fromJSON({
         version: 2,
-        alg: [...signature.algorithms],
+        alg: [...slink.algorithms],
         policy: {
           version: 0,
           issuerSignerId: signature.signerId,
