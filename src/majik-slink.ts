@@ -329,50 +329,23 @@ function validateSLinkMetadataRecord(
 // ─── MajikSLink ───────────────────────────────────────────────────────────────
 
 /**
- * MajikSLink
- * ---------------------
- * MajikSLink — URL binding, ownership, and attribution signing/verification.
- * A MajikSLink cryptographically associates a MUID/MajikKey with a
- * publicly-accessible URL by:
+ * A version-2 SLink record: URL canonicalization and claim metadata bound to a
+ * Majik Signature record.
  *
- *   1. Normalizing the URL's domain, subdomain, and path, then applying the
- *      signed query-parameter policy (all, allowlist, exclude, or none).
- *   2. Deriving a short, deterministic verification code from the selected
- *      canonical URL parts and query values. Fragments are never included.
- *   3. Signing the canonical URL string with Majik Signature V2. The default
- *      profile is Ed25519 + ML-DSA-87; the versioned signature record embeds
- *      its algorithm-tagged public keys and is stored in a detached MJKSIG
- *      artifact when using bundle storage.
+ * SLink normalizes an eligible HTTP(S) URL, applies its signed query policy,
+ * derives a deterministic hash/code from that canonical URL payload, and signs
+ * the payload with the selected Majik Signature profile. The default profile
+ * is Ed25519 + ML-DSA-87.
  *
- * The *strength* of the claim is described by `claimType`:
- *   - "ownership":   the signer controls the domain. Verifiable via DNS TXT
- *                     (strongest — survives page changes) or page content.
- *   - "attribution": the signer controls the content at this URL (a channel
- *                     bio, repo README) but not the domain/DNS. Verifiable
- *                     only via page content.
- *   - "reference":   the signer controls neither. A signed attestation with
- *                     no independent proof possible — never present this to
- *                     end users as "verified"; surface it as "attested by
- *                     <signer>" instead.
- * See `SLinkClaimType` / `SLinkVerificationMethod` for the full contract.
+ * Claim types describe what the host application asserts and must verify
+ * externally. The SDK does not authenticate MUID ownership, perform DNS
+ * lookups, scrape pages, or fetch the target URL. A valid signature proves
+ * that the canonical URL payload was signed by the corresponding key; it
+ * does not independently prove URL control or real-world identity.
  *
- * For "dns_txt" verification, the owner publishes `dnsRecordValue` at
- * `dnsRecordName`. For "page_content", the owner embeds `vCode` anywhere in
- * the public page (description, bio, comment, HTML body) and a scraper
- * verifies its presence. Once found, the MajikSignature certifies the
- * association between the signer's identity and the URL.
- *
- * Canonical URL format (what is signed):
- *   "majik-slink-v1:" + JSON({
- *     subdomain, sld, tld, path,
- *     queryParams: { mode, keys? },
- *     query: [[parameterName, parameterValue], ...]
- *   })
- * The established signing prefix remains majik-slink-v1:.
- *
- * Verification code format:
- *   "majik-slink:<first 32 hex chars of SHA-256(canonical)>"
- *   e.g. "majik-slink:a1b2c3d4e5f6..."
+ * The canonical payload prefix remains `majik-slink-v1:`. The SLink record,
+ * bundle wrapper, canonical payload, and nested signature each have their own
+ * version contract.
  */
 export class MajikSLink {
   private readonly _version: 2;
@@ -447,10 +420,12 @@ export class MajikSLink {
   get id(): string {
     return this._id;
   }
+  /** Application user identifier stored as metadata; not part of the signed URL payload. */
   get userId(): string {
     return this._user_id;
   }
 
+  /** MUID/routing identifier stored as metadata; authenticate its mapping to signer keys separately. */
   get muid(): string {
     return this._muid;
   }
@@ -476,7 +451,7 @@ export class MajikSLink {
     return this._path;
   }
 
-  /** Original URL as supplied. Query authentication follows queryParams. */
+  /** Normalized URL href derived from the supplied input; query authentication follows queryParams. */
   get url(): string {
     return this._url;
   }
@@ -501,12 +476,15 @@ export class MajikSLink {
     return this._v_code;
   }
 
+  /** Platform category inferred from the registered domain; not proof of platform ownership. */
   get source(): SLinkSource {
     return this._source;
   }
+  /** Current in-memory workflow status; persisted verified state is not trusted on hydration. */
   get status(): SLinkVerificationStatus {
     return this.#status;
   }
+  /** Defensive copy of the time markVerified() was called, or null when not marked verified. */
   get verifiedAt(): Date | null {
     return this.#verifiedAtMs === null ? null : new Date(this.#verifiedAtMs);
   }
@@ -539,18 +517,25 @@ export class MajikSLink {
     return snapshot as unknown as ReturnType<MajikSignatureRecordV2["toJSON"]>;
   }
 
+  /** Declared claim category; the SDK does not verify the external claim itself. */
   get claimType(): SLinkClaimType {
     return this._claim_type;
   }
+  /** External challenge method expected from the host application, or null for reference claims. */
   get verificationMethod(): SLinkVerificationMethod {
     return this._verification_method;
   }
 
+  /** Defensive Date copy of the timestamp included in the signed Signature record. */
   get timestamp(): Date {
     return new Date(this.#timestampMs);
   }
 
-  /** True when a successful scrape + signature verification has been recorded */
+  /**
+   * True when this instance's in-memory status is `verified`.
+   * This is an application-maintained flag, not an independent check that
+   * DNS/page evidence exists. JSON/bundle hydration resets it to false.
+   */
   get isVerified(): boolean {
     return this.#status === "verified";
   }
@@ -593,12 +578,19 @@ export class MajikSLink {
   /**
    * Create and sign a new MajikSLink.
    *
-   * @param rawUrl   The public URL to sign as a string or URL instance. The
-   *                 input is copied and normalized before signing; queryParams
-   *                 determines which query entries are authenticated.
-   * @param key      An unlocked MajikKey with signing keys present.
-   * @param userId   The ID of the user who owns this SLink.
-   * @param options  Optional overrides, including the signed queryParams policy.
+   * @param rawUrl  Eligible public HTTP(S) URL as a string or URL instance.
+   *                The input is copied and normalized before signing.
+   * @param key     A genuine, unlocked MajikKey containing every selected
+   *                signature private key.
+   * @param userId  Bounded application user identifier; stored as metadata.
+   * @param muid    Bounded MUID/routing identifier; authenticate its mapping to
+   *                the signer separately.
+   * @param options Optional claim/method, initial status, signing timestamp,
+   *                signed query policy, and exact signature algorithm set.
+   *
+   * @remarks
+   * This method creates the cryptographic attestation only. It does not
+   * authenticate the MUID or perform a DNS TXT/page-content challenge.
    *
    * @throws {MajikSLinkValidationError} for bad inputs.
    * @throws {MajikSLinkSigningError}    when the key is locked or lacks signing keys.
@@ -769,8 +761,8 @@ export class MajikSLink {
    * Use this in the UI to show the challenge code to the user before they
    * confirm and trigger the full `create()` flow.
    *
-   * Returns null when the URL cannot be parsed (shows inline as a validation
-   * error rather than throwing, for convenient use in onChange handlers).
+   * Returns null when the URL is invalid/ineligible or the query policy is
+   * invalid. This is only a preview: it does not sign, scrape, or query DNS.
    *
    * @example
    *   const preview = await MajikSLink.generateChallenge(url);
@@ -833,6 +825,18 @@ export class MajikSLink {
     }
   }
 
+  /**
+   * Verify a SLink supplied as an instance or full JSON record.
+   *
+   * JSON input is structurally hydrated before verification. Embedded keys
+   * are used when expected signer keys are omitted; pass authenticated keys
+   * to verify signer identity. This method does not perform URL-control
+   * challenges or network requests.
+   *
+   * @param slink SLink instance or full version-2 JSON record.
+   * @param publicKeys Optional trusted expected-signer key descriptor.
+   * @param options Optional exact-set signature algorithm policy.
+   */
   static verifySignature(
     slink: MajikSLink | MajikSLinkJSON,
     publicKeys?: SLinkVerificationKeys,
@@ -852,6 +856,12 @@ export class MajikSLink {
    * real-world identity of the signer. The outer `user_id` and `muid` fields
    * are untrusted routing metadata, not signer credentials; resolve the
    * expected MUID through an authenticated source and pass its keys here.
+   *
+   * @param publicKeys Optional expected signer keys. Omit for self-contained
+   *                   verification using the record's embedded keys.
+   * @param options Optional exact-set `requiredAlgorithms` policy.
+   * @returns Verification result with a reason when signature, key set, hash,
+   *          or verification code validation fails.
    */
   async verify(
     publicKeys?: SLinkVerificationKeys,
@@ -908,10 +918,19 @@ export class MajikSLink {
   // ── Status mutation ───────────────────────────────────────────────────────
 
   /**
-   * Record a successful scrape verification.
-   * Should be called by your server route after a positive scrape result.
-   * Pass MUID-authenticated public keys when signer identity must be trusted;
-   * omitting them verifies only against the self-contained embedded keys.
+   * Set the in-memory status to verified after the host application has
+   * independently completed the required DNS/page-content challenge.
+   *
+   * This method verifies the SLink signature and canonical hash/code, then
+   * records the current time. It does not perform the external challenge and
+   * cannot know whether the caller actually completed it. Call it only after
+   * your application has authenticated the signer identity and claim evidence.
+   *
+   * Omitting `publicKeys` verifies only against embedded keys; it does not
+   * authenticate the MUID-to-key relationship. Reference claims are rejected.
+   *
+   * @param publicKeys Optional authenticated expected-signer descriptor.
+   * @param options Optional exact-set signature algorithm policy.
    */
   async markVerified(
     publicKeys?: SLinkVerificationKeys,
@@ -935,7 +954,9 @@ export class MajikSLink {
   }
 
   /**
-   * Record a failed scrape (challenge not found on page).
+   * Record that the host application's external challenge check failed.
+   * This changes only local workflow status; it does not scrape a page or
+   * query DNS. Reference claims cannot enter this challenge-failure state.
    */
   markFailed(): this {
     if (this._claim_type === "reference") {
@@ -949,7 +970,9 @@ export class MajikSLink {
   }
 
   /**
-   * Record that the scrape found the code but the signature did not verify.
+   * Record that the application observed the challenge but signature
+   * verification failed. This changes local status only; it does not fetch or
+   * inspect the target page.
    */
   markSignatureInvalid(): this {
     this.#status = "sig_invalid";
@@ -958,7 +981,8 @@ export class MajikSLink {
   }
 
   /**
-   * Mark the SLink as pending verification (scrape in progress).
+   * Set local workflow status to pending while the application performs its
+   * external challenge check. Reference claims have no independent challenge.
    */
   markPending(): this {
     if (this._claim_type === "reference") {
@@ -974,8 +998,9 @@ export class MajikSLink {
   // ── URL utilities ─────────────────────────────────────────────────────────
 
   /**
-   * Re-parse and return structured URL info from this SLink's clean URL.
-   * Useful when you need the UrlInfo object on a rehydrated instance.
+   * Return normalized URL metadata derived from this SLink's stored URL.
+   * Returns null only if parsing no longer yields an eligible registered
+   * domain; this method does not make a network request.
    */
   parseUrlInfo(): UrlInfo | null {
     return parseUrlInfo(this._clean_url);
@@ -985,7 +1010,8 @@ export class MajikSLink {
    * Returns true if two SLink instances (or a raw URL + this SLink) refer
    * to the same canonical resource under their respective signed query policies.
    *
-   * Returns null if the comparison URL cannot be parsed (indicates invalid URL).
+   * Returns null when a URL input is invalid or ineligible. When comparing
+   * two SLink instances, each instance's own signed query policy is used.
    *
    * @example
    *   slink.isSameResource(otherSlink); // true/false
@@ -1042,6 +1068,11 @@ export class MajikSLink {
 
   // ── Serialisation ─────────────────────────────────────────────────────────
 
+  /**
+   * Return a detached full-record JSON snapshot, including the nested
+   * Signature V2 record. Mutating the returned object does not mutate this
+   * instance.
+   */
   toJSON(): MajikSLinkJSON {
     return {
       version: this._version,
@@ -1129,9 +1160,9 @@ export class MajikSLink {
   }
 
   /**
-   * Return the metadata-only representation intended for database rows.
-   * The complete signature is deliberately excluded and belongs in a detached
-   * MJKSIG artifact.
+   * Return a detached metadata-only snapshot suitable for a database row.
+   * The complete signature is intentionally omitted and stored in the
+   * separate MJKSIG artifact returned by `toBundle()`.
    */
   toCompact(): MajikSLinkCompactJSON {
     const { signature: _signature, ...compact } = this.toJSON();
@@ -1139,8 +1170,8 @@ export class MajikSLink {
   }
 
   /**
-   * Produce the portable storage bundle: compact metadata plus a complete
-   * single-signature MJKSIG CBOR Blob.
+   * Produce a new storage bundle containing compact metadata and a detached
+   * MJKSIG CBOR Blob with exactly one SLink signature.
    */
   toBundle(): MajikSLinkBundle {
     const envelope = MajikSignatureEnvelopeV2.empty().withSignature(
@@ -1158,9 +1189,14 @@ export class MajikSLink {
    * Reconstruct a complete SLink from compact metadata and a detached MJKSIG
    * artifact. The artifact may be a Blob, File, Uint8Array, or ArrayBuffer.
    *
-   * Bundle reconstruction validates the artifact structure, requires exactly
-   * one SLink signature, checks its content type, and verifies the signature
-   * against the public keys embedded in the record.
+   * Reconstruction bounds and copies the artifact, validates the MJKSIG
+   * container and the single SLink signature, verifies against embedded keys,
+   * and recomputes the canonical hash/code. Persisted `verified` status is
+   * downgraded during hydration; external challenge evidence must be
+   * re-established by the host application.
+   *
+   * @param bundle Version-1 SLink bundle.
+   * @returns Reconstructed SLink after embedded-key cryptographic verification.
    */
   static async fromBundle(
     bundle: MajikSLinkBundle,
@@ -1251,7 +1287,9 @@ export class MajikSLink {
   }
 
   /**
-   * Serialize to a base64 string for embedding in URLs, QR codes, etc.
+   * Serialize the complete JSON record as canonical padded Base64.
+   * The output is bounded by `MAX_SLINK_JSON_BYTES` before encoding.
+   * Use `toBundle()` instead for database plus detached-artifact storage.
    */
   serialize(): string {
     try {
@@ -1269,8 +1307,10 @@ export class MajikSLink {
   }
 
   /**
-   * Deserialize a canonical, bounded Base64 transport string produced by
-   * `serialize()`. Non-canonical Base64 and invalid UTF-8 are rejected.
+   * Deserialize a bounded canonical Base64 full-record representation
+   * produced by `serialize()`. Non-canonical Base64, malformed UTF-8, invalid
+   * JSON, and invalid full-record schemas are rejected. Persisted `verified`
+   * status is downgraded during hydration.
    */
   static deserialize(base64: string): MajikSLink {
     try {
@@ -1285,6 +1325,7 @@ export class MajikSLink {
     }
   }
 
+  /** Return the same canonical Base64 representation as `serialize()`. */
   toString(): string {
     return this.serialize();
   }
@@ -1292,7 +1333,9 @@ export class MajikSLink {
   // ── Debug / display helpers ────────────────────────────────────────────────
 
   /**
-   * Human-readable summary — useful for logging and dev tools.
+   * Human-readable diagnostic summary for logs and developer tools.
+   * The summary may include identifiers and URLs; avoid logging it where such
+   * metadata is sensitive.
    */
   toSummary(): string {
     return [

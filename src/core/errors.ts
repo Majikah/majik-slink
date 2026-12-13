@@ -1,5 +1,6 @@
 // ─── Error types ─────────────────────────────────────────────────────────────
 
+/** Base class for errors raised by the Majik SLink package. */
 export class MajikSLinkError extends Error {
   constructor(
     message: string,
@@ -10,6 +11,7 @@ export class MajikSLinkError extends Error {
   }
 }
 
+/** Invalid URL, identifier, claim, query policy, or workflow-state input. */
 export class MajikSLinkValidationError extends MajikSLinkError {
   constructor(message: string, cause?: unknown) {
     super(message, cause);
@@ -17,6 +19,7 @@ export class MajikSLinkValidationError extends MajikSLinkError {
   }
 }
 
+/** Signing could not be completed, for example because a key is locked or absent. */
 export class MajikSLinkSigningError extends MajikSLinkError {
   constructor(message: string, cause?: unknown) {
     super(message, cause);
@@ -24,6 +27,7 @@ export class MajikSLinkSigningError extends MajikSLinkError {
   }
 }
 
+/** JSON/Base64/bundle serialization or parsing failed. */
 export class MajikSLinkSerializationError extends MajikSLinkError {
   constructor(message: string, cause?: unknown) {
     super(message, cause);

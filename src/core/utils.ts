@@ -38,7 +38,9 @@ export function generateId(): string {
 }
 
 /**
- * Detect the likely source platform from a registered domain.
+ * Infer a source category from the registered domain's second-level label.
+ * This is a display/classification hint, not proof that the URL belongs to
+ * the named platform or that a challenge has been completed.
  */
 export function detectSource(sld: string): SLinkSource {
   switch (sld.toLowerCase()) {
@@ -90,9 +92,10 @@ function getUrlInputValue(input: SLinkUrlInput): string {
 }
 
 /**
- * Parse an absolute URL string or copy a URL instance.
- * This is the shared WHATWG URL conversion used by the public utility layer
- * and SLink-specific normalization.
+ * Parse an absolute URL string or copy a genuine URL instance.
+ *
+ * This helper performs WHATWG URL parsing only. It does not enforce the
+ * SLink-specific HTTP(S), credential, length, or registered-domain rules.
  */
 export function toURL(input: SLinkUrlInput): URL {
   const value = getUrlInputValue(input);
@@ -107,8 +110,9 @@ export function toURL(input: SLinkUrlInput): URL {
 }
 
 /**
- * Parse and validate one detached URL instance for SLink use. The URL is
- * created exactly once, then reused for normalization and metadata parsing.
+ * Validate and normalize one URL for SLink use. The returned URL is detached
+ * from caller-owned state and satisfies the HTTP(S), credential, length, and
+ * URL parsing checks; public-suffix eligibility is determined separately.
  */
 function normalizeSLinkUrlObject(rawUrl: SLinkUrlInput): URL {
   const value = getUrlInputValue(rawUrl);
@@ -201,8 +205,10 @@ export function normalizeSLinkUrlInput(rawUrl: SLinkUrlInput): string {
 }
 
 /**
- * Normalize an untrusted query-parameter policy into its canonical persisted
- * representation. The default policy includes every query parameter.
+ * Validate and normalize a caller-supplied signed query policy.
+ *
+ * The default policy is `all`. Allowlist/exclusion keys are bounded,
+ * case-sensitive, sorted, and deduplicated. Empty key lists are rejected.
  */
 export function normalizeQueryParamsPolicy(
   input?: unknown,
@@ -249,9 +255,9 @@ export function normalizeQueryParamsPolicy(
 }
 
 /**
- * Parse and normalize a SLink URL once, returning both its canonical href and
- * structured metadata. URL validation errors are preserved; a URL without a
- * registered public-suffix domain returns urlInfo=null.
+ * Parse an eligible SLink URL once and return its normalized href and
+ * structured metadata. URLs without a registered public-suffix domain return
+ * `urlInfo: null`; malformed inputs and limit violations throw.
  */
 export interface ParsedSLinkUrl {
   normalizedUrl: string;
@@ -333,8 +339,9 @@ export function parseUrlInfo(rawUrl: SLinkUrlInput): UrlInfo | null {
 }
 
 /**
- * Reconstruct the canonical string from already-parsed parts.
- * Used during fromJSON rehydration to avoid re-running PSL.
+ * Reconstruct the version-1 canonical string from normalized URL components,
+ * a query policy, and decoded query entries. This helper does not validate a
+ * URL or prove URL control; callers must pass previously validated parts.
  */
 export function buildCanonical(
   subdomain: string | null,
