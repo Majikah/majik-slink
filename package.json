@@ -2,7 +2,7 @@
   "name": "@majikah/majik-slink",
   "type": "module",
   "description": "TypeScript SDK for signing canonical public URLs with MajikKey-backed signatures and managing application-level ownership, attribution, and reference attestations.",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "license": "Apache-2.0",
   "author": "Zelijah",
   "main": "./dist/index.js",
